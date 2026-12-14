@@ -4,8 +4,20 @@
 <meta charset="UTF-8">
 <title>Guia Pipeline de Streaming</title>
 <style>
-    body { font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; max-width: 900px; margin: 0 auto; padding: 20px; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 20px 20px 20px 300px; }
+    .page-content { max-width: 900px; margin: 0 auto; }
+    .side-menu { position: fixed; top: 0; left: 0; bottom: 0; width: 280px; box-sizing: border-box; background: #f7fafc; border-right: 1px solid #cbd5e0; padding: 20px 16px; overflow-y: auto; z-index: 10; }
+    .side-menu h2 { margin: 0 0 12px; border: 0; padding: 0; color: #1a365d; font-size: 18px; }
+    .menu-search { width: 100%; box-sizing: border-box; margin-bottom: 12px; padding: 9px 10px; border: 1px solid #cbd5e0; border-radius: 5px; font: inherit; font-size: 14px; }
+    .menu-search:focus { outline: 2px solid #90cdf4; border-color: #4299e1; }
+    .side-menu nav { display: flex; flex-direction: column; }
+    .side-menu a { display: block; color: #2d3748; text-decoration: none; font-size: 13px; padding: 5px 8px; border-left: 3px solid transparent; border-radius: 3px; }
+    .side-menu a:hover { background: #edf2f7; color: #2b6cb0; }
+    .side-menu a.active { background: #ebf8ff; border-left-color: #2b6cb0; color: #1a365d; font-weight: bold; }
+    .side-menu a.level-3 { padding-left: 18px; font-size: 12px; }
+    .menu-empty { display: none; color: #718096; font-size: 13px; margin: 8px; }
     h1, h2, h3 { color: #1a365d; margin-top: 30px; }
+    h1, h2, h3 { scroll-margin-top: 20px; }
     h1 { border-bottom: 2px solid #2b6cb0; padding-bottom: 10px; }
     h2 { border-bottom: 1px solid #cbd5e0; padding-bottom: 5px; }
     table { border-collapse: collapse; width: 100%; margin: 20px 0; font-size: 14px; }
@@ -16,9 +28,24 @@
     pre code { background-color: transparent; color: inherit; padding: 0; }
     blockquote { border-left: 4px solid #4299e1; background-color: #ebf8ff; margin: 20px 0; padding: 10px 20px; color: #2b6cb0; }
     .diagrama { background-color: #f7fafc; padding: 15px; border: 1px solid #e2e8f0; border-radius: 5px; font-family: monospace; white-space: pre-wrap; font-size: 13px; }
+    @media (max-width: 900px) {
+        body { padding: 150px 16px 20px; }
+        .side-menu { right: 0; width: 100%; height: 130px; bottom: auto; border-right: 0; border-bottom: 1px solid #cbd5e0; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+        .side-menu h2 { margin-bottom: 6px; }
+        .menu-search { margin-bottom: 6px; }
+        .side-menu nav { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); grid-auto-columns: 220px; overflow-x: auto; padding-bottom: 4px; }
+        .side-menu a.level-3 { display: none; }
+    }
 </style>
 </head>
 <body>
+<aside class="side-menu" aria-label="Menu do guia">
+    <h2>Índice do guia</h2>
+    <input class="menu-search" type="search" placeholder="Buscar seção..." aria-label="Buscar seção">
+    <nav id="menu-links"></nav>
+    <p class="menu-empty">Nenhuma seção encontrada.</p>
+</aside>
+<main class="page-content">
 
 <h1>Projeto de Engenharia de Dados em Tempo Real</h1>
 <p><strong>Binance API + Kafka + Kafka Connect + Spark + ADLS + Databricks Free + MongoDB Atlas + CI/CD</strong></p>
@@ -1490,5 +1517,64 @@ docker system df</code></pre>
     </tbody>
 </table>
 
+<script>
+    (function () {
+        const menu = document.getElementById('menu-links');
+        const search = document.querySelector('.menu-search');
+        const emptyMessage = document.querySelector('.menu-empty');
+        const headings = Array.from(document.querySelectorAll('.page-content h2, .page-content h3'));
+        const usedIds = new Set(Array.from(document.querySelectorAll('[id]')).map(element => element.id));
+
+        function createId(text, index) {
+            let id = text
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'secao';
+            let uniqueId = id;
+            let suffix = 2;
+            while (usedIds.has(uniqueId)) {
+                uniqueId = id + '-' + suffix++;
+            }
+            usedIds.add(uniqueId);
+            return uniqueId;
+        }
+
+        headings.forEach((heading, index) => {
+            if (!heading.id) heading.id = createId(heading.textContent, index);
+
+            const link = document.createElement('a');
+            link.href = '#' + heading.id;
+            link.textContent = heading.textContent.trim();
+            link.className = heading.tagName.toLowerCase() === 'h3' ? 'level-3' : 'level-2';
+            menu.appendChild(link);
+        });
+
+        search.addEventListener('input', function () {
+            const query = search.value.trim().toLowerCase();
+            let visibleCount = 0;
+            menu.querySelectorAll('a').forEach(link => {
+                const matches = link.textContent.toLowerCase().includes(query);
+                link.hidden = !matches;
+                if (matches) visibleCount++;
+            });
+            emptyMessage.style.display = visibleCount === 0 ? 'block' : 'none';
+        });
+
+        const links = Array.from(menu.querySelectorAll('a'));
+        const observer = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                links.forEach(link => {
+                    link.classList.toggle('active', link.hash === '#' + entry.target.id);
+                });
+            });
+        }, { rootMargin: '-15% 0px -70% 0px', threshold: 0 });
+
+        headings.forEach(heading => observer.observe(heading));
+    })();
+</script>
+</main>
 </body>
 </html>
