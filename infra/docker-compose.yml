@@ -25,6 +25,8 @@ services:
       KAFKA_NUM_PARTITIONS: 3
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_LOG_RETENTION_HOURS: 72
+      KAFKA_HEAP_OPTS: "-Xmx1G -Xms1G"
+    mem_limit: 1.5g
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -35,33 +37,20 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-    kafka-init:
-      image: apache/kafka:3.9.1
-      container_name: kafka-init
-      depends_on:
-        kafka:
-          condition: service_healthy
-      env_file: ../.env
-      entrypoint: ["/bin/bash", "-c"]
-      command: |
-        set -e
-        KT=/opt/kafka/bin/kafka-topics.sh
-        B=kafka:19092
-        for t in $${TOPIC_TRADES} $${TOPIC_TICKER} $${TOPIC_DLQ}; do
-          [ -z "$$t" ] && { echo "ERRO: TOPIC_* vazio no .env"; exit 1; }
-        done
-        $$KT --bootstrap-server $$B --create --if-not-exists \
-          --topic $${TOPIC_TRADES} --partitions 3 --replication-factor 1 \
-          --config retention.ms=604800000 \
-          --config compression.type=producer
-        $$KT --bootstrap-server $$B --create --if-not-exists \
-          --topic $${TOPIC_TICKER} --partitions 1 --replication-factor 1 \
-          --config retention.ms=604800000
-        $$KT --bootstrap-server $$B --create --if-not-exists \
-          --topic $${TOPIC_DLQ} --partitions 1 --replication-factor 1 \
-          --config retention.ms=1209600000
-        $$KT --bootstrap-server $$B --list
-      restart: "no"
+  kafka-init:
+    image: apache/kafka:3.9.1
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      TOPIC_TRADES: ${TOPIC_TRADES}
+      TOPIC_TICKER: ${TOPIC_TICKER}
+      TOPIC_DLQ: ${TOPIC_DLQ}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - "set -e; KT=/opt/kafka/bin/kafka-topics.sh; B=kafka:19092; for t in $$TOPIC_TRADES $$TOPIC_TICKER $$TOPIC_DLQ; do [ -z \"$$t\" ] && { echo 'ERRO: TOPIC_* vazio'; exit 1; }; done; $$KT --bootstrap-server $$B --create --if-not-exists --topic $$TOPIC_TRADES --partitions 3 --replication-factor 1 --config retention.ms=604800000 --config compression.type=producer; $$KT --bootstrap-server $$B --create --if-not-exists --topic $$TOPIC_TICKER --partitions 1 --replication-factor 1 --config retention.ms=604800000; $$KT --bootstrap-server $$B --create --if-not-exists --topic $$TOPIC_DLQ --partitions 1 --replication-factor 1 --config retention.ms=1209600000; $$KT --bootstrap-server $$B --list"
+    restart: "no"
 
   connect:
     build: ./connect
@@ -91,7 +80,8 @@ services:
       CONNECT_CONFIG_PROVIDERS: file
       CONNECT_CONFIG_PROVIDERS_FILE_CLASS: org.apache.kafka.common.config.provider.FileConfigProvider
       CONNECT_LOG4J_ROOT_LOGLEVEL: INFO
-      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms512M"
+    mem_limit: 1g
     volumes:
       - ../connectors/secrets:/etc/kafka-connect/secrets:ro
     healthcheck:
@@ -181,6 +171,8 @@ services:
       retries: 12
       start_period: 10s
     restart: unless-stopped
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    mem_limit: 1g
 
   mongo-express:
     image: mongo-express:1.0.2-20-alpine3.19
@@ -198,6 +190,7 @@ services:
     restart: unless-stopped
 
   prometheus:
+    mem_limit: 512m
     image: prom/prometheus:v3.5.0
     container_name: prometheus
     command:
@@ -211,6 +204,7 @@ services:
     restart: unless-stopped
 
   grafana:
+    mem_limit: 512m
     image: grafana/grafana:12.0.2
     container_name: grafana
     depends_on:
