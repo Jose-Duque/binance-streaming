@@ -1,0 +1,22 @@
+groups:
+  - name: binance-pipeline
+    rules:
+      - alert: ProducerSemDados
+        expr: sum(rate(kafka_topic_partition_current_offset{topic="binance.trades"}[5m])) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Nenhuma mensagem nova em binance.trades há 5 minutos (producer ou Binance parados)"
+      
+      - alert: MongoSinkComLag
+        expr: sum by (consumergroup) (kafka_consumergroup_lag{consumergroup=~"connect-mongo-sink.*"}) > 5000
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Conector {{ $labels.consumergroup }} está atrasado (lag > 5000)"
+
+      - alert: MensagensNaDLQ
+        expr: increase(kafka_topic_partition_current_offset{topic="binance.dlq"}[15m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Novas mensagens na DLQ nos últimos 15 minutos"

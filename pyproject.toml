@@ -1,0 +1,23 @@
+[project]
+name = "binance-streaming"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["streaming/src", "databricks/src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["streaming/src", "databricks/src"]
+omit = ["*/app.py", "*/maintenance.py"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pipeline", "gold_job"]
