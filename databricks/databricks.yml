@@ -57,9 +57,9 @@ targets:
     mode: development
     default: true
     workspace:
-      host: https://dbc-xxxxxxxx-xxxx.cloud.databricks.com
+      host: https://dbc-2e724981-fe9b.cloud.databricks.com
   prod:
     mode: production
     workspace:
-      host: https://dbc-xxxxxxxx-xxxx.cloud.databricks.com
+      host: https://dbc-2e724981-fe9b.cloud.databricks.com
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
