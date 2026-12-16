@@ -35,22 +35,33 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  kafka-init:
-    image: apache/kafka:3.9.1
-    container_name: kafka-init
-    depends_on:
-      kafka:
-        condition: service_healthy
-    entrypoint: ["/bin/bash", "-c"]
-    command: |
-      "set -e
-      KT=/opt/kafka/bin/kafka-topics.sh
-      B=kafka:19092
-      $$KT --bootstrap-server $$B --create --if-not-exists --topic $${TOPIC_TRADES} --partitions 3 --replication-factor 1 --config retention.ms=604800000 --config compresssion.type=producer
-      $$KT --bootstrap-server $$B --create --if-not-exists --topic $${TOPIC_TICKER} --partitions 1 --replication-factor 1 --config retention.ms=604800000
-      $$KT --bootstrap-server $$B --create --if-not-exists --topic $${TOPIC_DLQ} --partitions 1 --replication-factor 1 --config retention.ms=1209600000
-      $$KT --bootstrap-server $$B --list"
-    restart: "no"
+    kafka-init:
+      image: apache/kafka:3.9.1
+      container_name: kafka-init
+      depends_on:
+        kafka:
+          condition: service_healthy
+      env_file: ../.env
+      entrypoint: ["/bin/bash", "-c"]
+      command: |
+        set -e
+        KT=/opt/kafka/bin/kafka-topics.sh
+        B=kafka:19092
+        for t in $${TOPIC_TRADES} $${TOPIC_TICKER} $${TOPIC_DLQ}; do
+          [ -z "$$t" ] && { echo "ERRO: TOPIC_* vazio no .env"; exit 1; }
+        done
+        $$KT --bootstrap-server $$B --create --if-not-exists \
+          --topic $${TOPIC_TRADES} --partitions 3 --replication-factor 1 \
+          --config retention.ms=604800000 \
+          --config compression.type=producer
+        $$KT --bootstrap-server $$B --create --if-not-exists \
+          --topic $${TOPIC_TICKER} --partitions 1 --replication-factor 1 \
+          --config retention.ms=604800000
+        $$KT --bootstrap-server $$B --create --if-not-exists \
+          --topic $${TOPIC_DLQ} --partitions 1 --replication-factor 1 \
+          --config retention.ms=1209600000
+        $$KT --bootstrap-server $$B --list
+      restart: "no"
 
   connect:
     build: ./connect
