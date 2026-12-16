@@ -320,7 +320,7 @@ URIs: https://packages.microsoft.com/repos/azure-cli/
 Suites: ${UBUNTU_CODENAME}
 Components: main
 Architectures: $(dpkg --print-architecture)
-Signed-by: /etc/apt/keyrings/microsoft.gpg" | sudo tee /etc/apt/sources.list.d/azure-cli.sources
+Signed-By: /etc/apt/keyrings/microsoft.gpg" | sudo tee /etc/apt/sources.list.d/azure-cli.sources
 sudo apt update &amp;&amp; sudo apt install -y azure-cli
 az login</code></pre>
 <ul>
@@ -356,6 +356,73 @@ derby.log
 <ul>
     <li><code>connectors/secrets/*</code> ignora tudo na pasta, e <code>!connectors/secrets/.gitkeep</code> abre exceção para o arquivo vazio. <code>.databricks/</code> é o cache local do bundle deploy.</li>
 </ul>
+
+<hr>
+
+<h2>7. Arquivo .env, .gitignore e segredos</h2>
+<p>O arquivo <code>.env.example</code> é commitado no Git sem valores reais e serve de modelo para o time. Copie-o para <code>.env</code>, preencha com as suas credenciais e proteja o arquivo localmente para que ele nunca vá para o repositório.</p>
+
+<pre><code>.env.example (commitado, sem valores reais) → copie para .env e preencha
+# ------------- Azure ADLS Gen2 -------------
+ADLS_ACCOUNT_NAME=SUA_STORAGE_ACCOUNT
+ADLS_ACCOUNT_KEY=SUA_ACCOUNT_KEY
+ADLS_CONTAINER=SEU_CONTAINER
+
+# ------------- Kafka -------------
+# gere com: docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid
+KAFKA_CLUSTER_ID=GERE_UM_UUID
+TOPIC_TRADES=binance.trades
+TOPIC_TICKER=binance.ticker
+TOPIC_DLQ=binance.dlq
+
+# ------------- Binance -------------
+BINANCE_WS_URL=wss://stream.binance.com:9443
+BINANCE_SYMBOLS=btcusdt,ethusdt
+
+# ------------- Spark -------------
+STREAMING_TRIGGER=60 seconds
+BRONZE_RETENTION_DAYS=30
+SILVER_RETENTION_DAYS=180
+
+# ------------- Grafana -------------
+GRAFANA_ADMIN_PASSWORD=TROQUE_ESTA_SENHA</code></pre>
+
+<h3>O que cada variável faz</h3>
+<table>
+    <thead>
+        <tr>
+            <th>Variável</th>
+            <th>O que faz</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr><td><code>ADLS_ACCOUNT_NAME</code></td><td>Nome da storage account. Forma o host <code>NOME.dfs.core.windows.net</code>.</td></tr>
+        <tr><td><code>ADLS_ACCOUNT_KEY</code></td><td>Chave de acesso. O Spark a usa em <code>fs.azure.account.key.*</code>.</td></tr>
+        <tr><td><code>ADLS_CONTAINER</code></td><td>Container (file system) já existente.</td></tr>
+        <tr><td><code>KAFKA_CLUSTER_ID</code></td><td>Identificador único do cluster KRaft. É gravado no disco na formatação do storage do broker. Se mudar depois, o broker não sobe com os dados antigos.</td></tr>
+        <tr><td><code>TOPIC_*</code></td><td>Nomes dos tópicos, centralizados para producer, Spark e conectores usarem os mesmos.</td></tr>
+        <tr><td><code>BINANCE_WS_URL</code></td><td>Endpoint WebSocket. Alternativa só para dados de mercado: <code>wss://data-stream.binance.vision:9443</code>.</td></tr>
+        <tr><td><code>BINANCE_SYMBOLS</code></td><td>Pares separados por vírgula que geram um stream de trade e um de ticker para cada símbolo.</td></tr>
+        <tr><td><code>STREAMING_TRIGGER</code></td><td>Intervalo de cada micro-batch enquanto o <code>spark-streaming</code> estiver ligado. Equilibra latência e custo no ADLS, mas não controla start/stop do serviço.</td></tr>
+        <tr><td><code>*_RETENTION_DAYS</code></td><td>Por quantos dias manter Bronze e Silver (usado no <code>maintenance.py</code>).</td></tr>
+        <tr><td><code>GRAFANA_ADMIN_PASSWORD</code></td><td>Senha do usuário <code>admin</code> do Grafana.</td></tr>
+    </tbody>
+</table>
+
+<p><strong>Criar o <code>.env</code>, restringir permissões e gerar o UUID do Kafka:</strong></p>
+<pre><code>cp .env.example .env
+chmod 600 .env
+docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid</code></pre>
+<ul>
+    <li><code>cp .env.example .env</code>: cria a cópia local que está no <code>.gitignore</code> e receberá os segredos reais.</li>
+    <li><code>chmod 600 .env</code>: garante leitura e escrita apenas para o seu usuário.</li>
+    <li><code>docker run --rm ... random-uuid</code>: gera o UUID aleatório exigido pelo KRaft para preencher <code>KAFKA_CLUSTER_ID</code>.</li>
+</ul>
+
+<blockquote>
+    <p><strong>Segredos fora do <code>.env</code></strong><br>
+    A senha do MongoDB usada pelo Kafka Connect fica em <code>connectors/secrets/mongo.properties</code> (também ignorado pelo Git). No CI/CD, o <code>DATABRICKS_HOST</code> e o <code>DATABRICKS_TOKEN</code> ficam nos <strong>GitHub Secrets</strong>. No Databricks, as credenciais do ADLS vão para um <strong>Secret Scope</strong>.</p>
+</blockquote>
 
 <hr>
 
