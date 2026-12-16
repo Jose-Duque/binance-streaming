@@ -156,6 +156,36 @@ services:
       - "9308:9308"
     restart: unless-stopped
 
+  mongo:
+    image: mongo:8.0
+    container_name: mongo
+    hostname: mongo
+    profiles: ["mongo-local"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  mongo-express:
+    image: mongo-express:1.0.2-20-alpine3.19
+    container_name: mongo-express
+    profiles: ["mongo-local"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://mongo:27017
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD}
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.5.0
     container_name: prometheus
@@ -188,5 +218,6 @@ services:
 volumes:
   kafka-data:
   ivy-cache:
+  mongo-data:
   prometheus-data:
   grafana-data:
