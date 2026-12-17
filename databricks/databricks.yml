@@ -23,7 +23,7 @@ resources:
       max_concurrent_runs: 1
       timeout_seconds: 1800
       schedule:
-        quartz_cron_expression: "0 5 * * * ?"
+        quartz_cron_expression: "0 5 12 * * ?"
         timezone_id: America/Sao_Paulo
         pause_status: UNPAUSED
       email_notifications:
