@@ -8,6 +8,7 @@ up:
 pipeline:
 	@if [ -n "$$($(COMPOSE) ps -q producer)" ]; then $(COMPOSE) stop producer; fi
 	$(COMPOSE) --profile streaming up -d --build kafka connect kafka-ui kafka-exporter prometheus grafana
+	$(COMPOSE) --profile mongo-local up -d --wait --wait-timeout 120 mongo
 	$(MAKE) connectors
 	$(COMPOSE) --profile streaming up -d --build spark-streaming
 	$(COMPOSE) up -d --build producer

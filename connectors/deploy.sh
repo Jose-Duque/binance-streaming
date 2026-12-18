@@ -26,11 +26,31 @@ wait_for_connect() {
 
 wait_for_connector() {
   local name="$1"
+  local response_with_status
+  local http_status
   local status
   local attempt
 
   for attempt in $(seq 1 60); do
-    status="$(curl -fsS "$CONNECT_URL/connectors/$name/status")"
+    if ! response_with_status="$(curl -sS -w $'\n%{http_code}' "$CONNECT_URL/connectors/$name/status")"; then
+      printf 'ERRO: não foi possível consultar o status do conector %s.\n' "$name" >&2
+      return 1
+    fi
+    http_status="${response_with_status##*$'\n'}"
+    status="${response_with_status%$'\n'*}"
+
+    if [[ "$http_status" == "404" ]]; then
+      sleep 5
+      continue
+    fi
+
+    if [[ ! "$http_status" =~ ^2[0-9]{2}$ ]]; then
+      printf 'ERRO: consulta ao status de %s retornou HTTP %s:\n' "$name" "$http_status" >&2
+      if ! jq . <<<"$status" >&2; then
+        printf '%s\n' "$status" >&2
+      fi
+      return 1
+    fi
 
     if jq -e '(.connector.state == "RUNNING") and ((.tasks | length) > 0) and all(.tasks[]; .state == "RUNNING")' \
       >/dev/null <<<"$status"; then
