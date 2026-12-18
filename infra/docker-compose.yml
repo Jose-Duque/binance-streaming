@@ -120,7 +120,7 @@ services:
       - "4040:4040"
     volumes:
       - ivy-cache:/opt/ivy
-    restart: "no"
+    restart: unless-stopped
 
   spark-maintenance:
     image: binance/spark-streaming:1.0

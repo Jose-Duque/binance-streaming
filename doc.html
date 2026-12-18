@@ -1504,9 +1504,9 @@ datasources:
     <li><strong>Subir a stack</strong></li>
 </ol>
 <pre><code>cd ~/projetos/binance-streaming
-make up       # = docker compose --env-file .env -f infra/docker-compose.yml up -d --build
-make ps       # todos "running"/"healthy"; kafka-init "exited (0)"</code></pre>
-<p><code>up -d</code> sobe em segundo plano (<em>detached</em>). <code>--build</code> reconstrói as imagens locais (producer, connect, spark) se algo mudou.</p>
+make pipeline # Kafka/Connect/observabilidade, conectores, Spark Streaming e producer
+make ps       # estado dos serviços; kafka-init deve estar "exited (0)"</code></pre>
+<p>O comando espera o Kafka Connect, aplica os conectores Mongo de forma idempotente, inicia Spark e só então inicia o producer. O Spark retoma do checkpoint; mantenha o Docker e a máquina ligados para continuar ingerindo dados.</p>
 
 <ol start="3">
     <li><strong>Validar os tópicos e o producer</strong></li>
@@ -1520,7 +1520,7 @@ docker logs -f producer</code></pre>
 </ul>
 
 <ol start="4">
-    <li><strong>Criar os conectores do MongoDB</strong></li>
+    <li><strong>Conferir os conectores do MongoDB</strong> (já aplicados pelo <code>make pipeline</code>)</li>
 </ol>
 <pre><code>make connectors
 curl -s localhost:8083/connectors/mongo-sink-trades/status | jq '.connector.state, .tasks[].state'</code></pre>
@@ -1543,11 +1543,12 @@ xdg-open http://localhost:4040   # aba Structured Streaming</code></pre>
 <p>Devem aparecer <code>_delta_log/</code> e as pastas <code>dt=AAAA-MM-DD/</code>.</p>
 
 <ol start="8">
-    <li><strong>Rodar os testes:</strong> <code>make lint &amp;&amp; make test</code>.</li>
-    <li><strong>Publicar o job no Databricks</strong></li>
+    <li><strong>Rodar os testes:</strong> <code>.venv/bin/pytest</code>.</li>
+    <li><strong>Publicar o job no Databricks</strong> (uma vez e após mudanças em <code>databricks/</code>)</li>
 </ol>
-<pre><code>make deploy-dev
-cd databricks &amp;&amp; databricks bundle run gold_ohlc_1m -t dev</code></pre>
+<pre><code>git push origin develop # o CD faz validate e deploy do bundle
+cd databricks &amp;&amp; databricks bundle run gold_ohlc_1m -t dev # execução manual imediata</code></pre>
+<p>No Secret Scope <code>binance</code>, configure as chaves <code>ADLS_ACCOUNT_NAME</code>, <code>ADLS_ACCOUNT_KEY</code> e <code>ADLS_CONTAINER</code>. A Gold roda diariamente às 12:05 (America/Sao_Paulo) e reprocessa as últimas 24 horas.</p>
 
 <ol start="10">
     <li><strong>Validar a Gold no SQL Editor:</strong> <code>SELECT * FROM workspace.binance_gold.ohlc_1m ORDER BY window_start DESC LIMIT 20;</code>. Depois, confira <code>gold/ohlc_1m</code> no ADLS.</li>

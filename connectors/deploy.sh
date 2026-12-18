@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONNECT_URL="${CONNECT_URL:-http://localhost:8083}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+for command in curl jq; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    printf 'ERRO: comando obrigatório não encontrado: %s\n' "$command" >&2
+    exit 1
+  fi
+done
+
+wait_for_connect() {
+  local attempt
+  for attempt in $(seq 1 60); do
+    if curl -fsS "$CONNECT_URL/connectors" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 5
+  done
+
+  printf 'ERRO: Kafka Connect não ficou pronto em %s após 5 minutos.\n' "$CONNECT_URL" >&2
+  curl -fsS "$CONNECT_URL/connectors" >/dev/null
+}
+
+wait_for_connector() {
+  local name="$1"
+  local status
+  local attempt
+
+  for attempt in $(seq 1 60); do
+    status="$(curl -fsS "$CONNECT_URL/connectors/$name/status")"
+
+    if jq -e '(.connector.state == "RUNNING") and ((.tasks | length) > 0) and all(.tasks[]; .state == "RUNNING")' \
+      >/dev/null <<<"$status"; then
+      printf 'Conector %s: RUNNING\n' "$name"
+      return 0
+    fi
+
+    if jq -e '(.connector.state == "FAILED") or any(.tasks[]?; .state == "FAILED")' \
+      >/dev/null <<<"$status"; then
+      printf 'ERRO: conector %s falhou:\n' "$name" >&2
+      jq . <<<"$status" >&2
+      return 1
+    fi
+
+    sleep 5
+  done
+
+  printf 'ERRO: conector %s não ficou RUNNING após 5 minutos:\n' "$name" >&2
+  jq . <<<"$status" >&2
+  return 1
+}
+
+wait_for_connect
+
+for file in "$SCRIPT_DIR"/mongo-sink-*.json; do
+  name="$(basename "$file" .json)"
+  printf 'Aplicando %s...\n' "$name"
+  response="$(curl -fsS -X PUT -H "Content-Type: application/json" \
+    --data @"$file" "$CONNECT_URL/connectors/$name/config")"
+  jq -e --arg name "$name" '.name == $name' >/dev/null <<<"$response"
+  wait_for_connector "$name"
+done

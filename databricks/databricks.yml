@@ -12,8 +12,8 @@ variables:
     description: Secret scope com as credenciais do ADLS
     default: binance
   lookback_hours:
-    description: Horas reprocessadas a cada execução
-    default: "3"
+    description: Horas reprocessadas a cada execução diária
+    default: "24"
 
 resources:
   jobs:
