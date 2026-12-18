@@ -58,8 +58,23 @@ wait_for_connect
 for file in "$SCRIPT_DIR"/mongo-sink-*.json; do
   name="$(basename "$file" .json)"
   printf 'Aplicando %s...\n' "$name"
-  response="$(curl -fsS -X PUT -H "Content-Type: application/json" \
+  response_with_status="$(curl -sS -w $'\n%{http_code}' -X PUT -H "Content-Type: application/json" \
     --data @"$file" "$CONNECT_URL/connectors/$name/config")"
-  jq -e --arg name "$name" '.name == $name' >/dev/null <<<"$response"
+  http_status="${response_with_status##*$'\n'}"
+  response="${response_with_status%$'\n'*}"
+
+  if [[ ! "$http_status" =~ ^2[0-9]{2}$ ]]; then
+    printf 'ERRO: Kafka Connect rejeitou %s (HTTP %s):\n' "$name" "$http_status" >&2
+    if ! jq . <<<"$response" >&2; then
+      printf '%s\n' "$response" >&2
+    fi
+    exit 1
+  fi
+
+  if ! jq -e --arg name "$name" '.name == $name' >/dev/null <<<"$response"; then
+    printf 'ERRO: resposta inesperada do Kafka Connect ao aplicar %s:\n' "$name" >&2
+    jq . <<<"$response" >&2
+    exit 1
+  fi
   wait_for_connector "$name"
 done
