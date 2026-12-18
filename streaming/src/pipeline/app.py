@@ -6,7 +6,6 @@ from pipeline.bronze import ensure_bronze_table, start_bronze
 from pipeline.config import Settings, load_settings
 from pipeline.silver import start_silver_ticker, start_silver_trades
 
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("binance-streaming")
 

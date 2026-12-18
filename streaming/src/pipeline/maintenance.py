@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 from pipeline.app import build_spark
 from pipeline.config import load_settings
 
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("binance-maintenance")
 
