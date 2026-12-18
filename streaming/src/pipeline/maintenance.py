@@ -2,13 +2,17 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from pipeline.app import build_spark
-from pipeline.config import load_settings
+from pipeline.config import adls_writes_enabled, load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("binance-maintenance")
 
 
 def main() -> None:
+    if not adls_writes_enabled():
+        log.info("Gravações no ADLS desativadas; manutenção não iniciada")
+        return
+
     settings = load_settings()
     spark = build_spark(settings)
     today = datetime.now(timezone.utc).date()

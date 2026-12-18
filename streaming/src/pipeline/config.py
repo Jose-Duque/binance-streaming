@@ -29,6 +29,14 @@ def _required(env: Mapping[str, str], name: str) -> str:
     return value
 
 
+def adls_writes_enabled(env: Mapping[str, str] | None = None) -> bool:
+    values = os.environ if env is None else env
+    value = values.get("ADLS_WRITES_ENABLED", "false").strip().lower()
+    if value not in {"true", "false"}:
+        raise ValueError("ADLS_WRITES_ENABLED must be 'true' or 'false'")
+    return value == "true"
+
+
 def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     raw_value = env.get(name, str(default)).strip()
     try:

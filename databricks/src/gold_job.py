@@ -43,6 +43,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--schema", default="binance_gold")
     parser.add_argument("--secret-scope", default="binance")
     parser.add_argument("--lookback-hours", type=int, default=24)
+    parser.add_argument(
+        "--enable-adls-writes",
+        action="store_true",
+        help="Permite ler e gravar dados no ADLS; gera custos de armazenamento.",
+    )
     args = parser.parse_args(argv)
     if args.lookback_hours <= 0:
         parser.error("--lookback-hours precisa ser um inteiro positivo")
@@ -220,6 +225,9 @@ def export_to_adls(table_uri: str, source: Any, storage_options: dict[str, str])
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if not args.enable_adls_writes:
+        log.info("Gravações no ADLS desativadas; job Gold não iniciado")
+        return
 
     from pyspark.sql import SparkSession
     from pyspark.sql import functions as F

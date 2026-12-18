@@ -35,7 +35,7 @@ services:
       timeout: 10s
       retries: 12
       start_period: 20s
-    restart: unless-stopped
+    restart: "no"
 
   kafka-init:
     image: apache/kafka:3.9.1
@@ -90,7 +90,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 40s
-    restart: unless-stopped
+    restart: "no"
 
   producer:
     build: ../producer
@@ -102,7 +102,7 @@ services:
     env_file: ../.env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-    restart: unless-stopped
+    restart: "no"
 
   spark-streaming:
     build: ../streaming
@@ -115,18 +115,21 @@ services:
     env_file: ../.env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      ADLS_WRITES_ENABLED: "false"
     command: ["/opt/app/run.sh", "/opt/app/src/pipeline/app.py"]
     ports:
       - "4040:4040"
     volumes:
       - ivy-cache:/opt/ivy
-    restart: unless-stopped
+    restart: "no"
 
   spark-maintenance:
     image: binance/spark-streaming:1.0
     container_name: spark-maintenance
     profiles: ["manual"]
     env_file: ../.env
+    environment:
+      ADLS_WRITES_ENABLED: "false"
     command: ["/opt/app/run.sh", "/opt/app/src/pipeline/maintenance.py"]
     volumes:
       - ivy-cache:/opt/ivy
@@ -144,7 +147,7 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
-    restart: unless-stopped
+    restart: "no"
 
   kafka-exporter:
     image: danielqsj/kafka-exporter:v1.9.0
@@ -155,7 +158,7 @@ services:
     command: ["--kafka.server=kafka:19092"]
     ports:
       - "9308:9308"
-    restart: unless-stopped
+    restart: "no"
 
   mongo:
     image: mongo:8.0
@@ -170,7 +173,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
-    restart: unless-stopped
+    restart: "no"
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
     mem_limit: 1g
 
@@ -187,7 +190,7 @@ services:
       ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD}
     ports:
       - "8081:8081"
-    restart: unless-stopped
+    restart: "no"
 
   prometheus:
     mem_limit: 512m
@@ -201,7 +204,7 @@ services:
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
-    restart: unless-stopped
+    restart: "no"
 
   grafana:
     mem_limit: 512m
@@ -218,7 +221,7 @@ services:
       - grafana-data:/var/lib/grafana
     ports:
       - "3000:3000"
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
   kafka-data:

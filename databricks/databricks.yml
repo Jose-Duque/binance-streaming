@@ -25,7 +25,7 @@ resources:
       schedule:
         quartz_cron_expression: "0 5 12 * * ?"
         timezone_id: America/Sao_Paulo
-        pause_status: UNPAUSED
+        pause_status: PAUSED
       email_notifications:
         on_failure:
           - duque.jcdf@gmail.com

@@ -3,7 +3,7 @@ import logging
 from pyspark.sql import SparkSession
 
 from pipeline.bronze import ensure_bronze_table, start_bronze
-from pipeline.config import Settings, load_settings
+from pipeline.config import Settings, adls_writes_enabled, load_settings
 from pipeline.silver import start_silver_ticker, start_silver_trades
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -22,6 +22,10 @@ def build_spark(settings: Settings) -> SparkSession:
 
 
 def main() -> None:
+    if not adls_writes_enabled():
+        log.info("Gravações no ADLS desativadas; pipeline não iniciado")
+        return
+
     settings = load_settings()
     spark = build_spark(settings)
     spark.sparkContext.setLogLevel("WARN")
