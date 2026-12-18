@@ -11,7 +11,7 @@ from confluent_kafka import KafkaException, Producer
 # --- Config ---------------------------------------------------------------
 # Não use hardcoded: leia do ambiente (12-factor).
 WS_URL = os.getenv("BINANCE_WS_URL", "wss://stream.binance.com:9443")
-BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
+BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:19092")
 SYMBOLS = [s.strip().upper() for s in os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT").split(",") if s.strip()]
 TOPIC_TRADES = os.getenv("TOPIC_TRADES", "trades.raw")
 TOPIC_TICKER = os.getenv("TOPIC_TICKER", "ticker.raw")
