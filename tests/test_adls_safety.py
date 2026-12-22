@@ -1,6 +1,7 @@
 import pytest
 
-from gold_job import main as gold_main, parse_args
+from gold_job import main as gold_main
+from gold_job import parse_args
 from pipeline import app, maintenance
 from pipeline.config import adls_writes_enabled
 
