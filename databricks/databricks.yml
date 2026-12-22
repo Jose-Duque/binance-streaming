@@ -16,6 +16,13 @@ variables:
     default: "24"
 
 resources:
+  volumes:
+    bundle_storage:
+      name: binance_bundle_${bundle.target}
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      volume_type: MANAGED
+      comment: Snapshots versionados do bundle binance-streaming
   jobs:
     gold_ohlc_1m:
       name: binance-gold-ohlc-1m
@@ -35,7 +42,7 @@ resources:
           max_retries: 1
           min_retry_interval_millis: 120000
           spark_python_task:
-            python_file: ./src/gold_job.py
+            python_file: dbfs:/Volumes/${var.catalog}/${var.schema}/binance_bundle_${bundle.target}/current/src/gold_job.py
             parameters:
               - --catalog
               - ${var.catalog}

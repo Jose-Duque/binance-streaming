@@ -15,6 +15,21 @@ Essas alterações se aplicam a novas inicializações e execuções. Para inter
 processos já ativos, pare os containers Spark e cancele qualquer execução Gold em
 andamento; depois publique o bundle do Databricks para aplicar o agendamento pausado.
 
+## Deploy do bundle no Databricks
+
+Cada push ou merge para `main` executa `.github/workflows/cd.yml`: valida e publica
+os recursos do bundle e publica seus arquivos em um Unity Catalog Volume. O Job
+Gold usa o script em `current/src/gold_job.py`; o snapshot completo de cada commit
+fica arquivado pelo SHA. O workflow não inicia o job Gold; os dados Bronze e Silver
+existentes no ADLS não são processados por esse deploy.
+
+O bundle cria os volumes gerenciados `workspace.binance_gold.binance_bundle_prod`
+(e `workspace.binance_gold.binance_bundle_dev` quando executado manualmente em
+outro branch). O schema
+`workspace.binance_gold` deve existir, e as credenciais usadas pelo workflow
+precisam de permissão para publicar o bundle e criar/gravar no Volume. Configure
+`DATABRICKS_HOST` e `DATABRICKS_TOKEN` como secrets do GitHub Actions.
+
 ## Inicialização manual do Docker e do projeto
 
 O Docker e seus containers não iniciam automaticamente com o sistema. Para

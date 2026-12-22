@@ -1,10 +1,7 @@
 name: cd
 on:
   push:
-    branches: [develop, main]
-    paths:
-      - "databricks/**"
-      - ".github/workflows/cd.yml"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -35,3 +32,17 @@ jobs:
         run: databricks bundle validate -t "$TARGET"
       - name: Deploy
         run: databricks bundle deploy -t "$TARGET"
+      - name: Salvar snapshot do bundle no Volume
+        env:
+          BUNDLE_CATALOG: workspace
+          BUNDLE_SCHEMA: binance_gold
+        run: |
+          volume_path="dbfs:/Volumes/${BUNDLE_CATALOG}/${BUNDLE_SCHEMA}/binance_bundle_${TARGET}"
+          snapshot_path="${volume_path}/${GITHUB_SHA}"
+          current_path="${volume_path}/current"
+          databricks fs mkdir "$snapshot_path"
+          databricks fs mkdir "$current_path"
+          databricks fs cp databricks.yml "$snapshot_path/databricks.yml" --overwrite
+          databricks fs cp src "$snapshot_path/src" --recursive --overwrite
+          databricks fs cp dashboards "$snapshot_path/dashboards" --recursive --overwrite
+          databricks fs cp "$snapshot_path/src" "$current_path/src" --recursive --overwrite
