@@ -302,5 +302,12 @@ Capturas existentes no repositório:
 
 ![Captura de custo do ADLS](docs/images/custo-adls.png)
 
-A captura de custo é uma imagem histórica do portal Azure, não uma leitura de
-custo atual nem uma estimativa de futuras execuções do Job Gold.
+A captura mostra o custo atual do projeto registrado no portal Azure. Esse valor
+pode mudar conforme o uso e não representa uma estimativa de futuras execuções
+do Job Gold.
+
+Para aprendizagem, o custo observado neste projeto é baixo. Criar uma conta
+própria no Azure e configurar um ADLS ajuda a entender na prática a Storage
+Account, os containers, as permissões e a integração com o pipeline. O custo
+varia conforme a região e o uso; acompanhe o portal e configure um orçamento
+antes de manter recursos ativos.
