@@ -45,3 +45,20 @@ Para reabilitar a inicialização automática do Docker:
 ```bash
 sudo systemctl enable docker.service docker.socket
 ```
+
+## Observabilidade
+
+Para iniciar Kafka, o exporter, Prometheus e Grafana sem subir toda a pipeline:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d kafka kafka-exporter prometheus grafana
+```
+
+Abra Prometheus em [http://localhost:9090](http://localhost:9090) e Grafana em
+[http://localhost:3000](http://localhost:3000). No Grafana, entre com `admin` e
+a senha definida por `GRAFANA_ADMIN_PASSWORD` no `.env`.
+
+O dashboard provisionado **Binance Streaming** aparece na pasta **Binance
+Streaming** do Grafana. A fonte Prometheus é provisionada automaticamente. Para
+exibir métricas de tráfego, o producer e os demais componentes da pipeline também
+precisam estar em execução.
