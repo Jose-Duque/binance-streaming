@@ -1,0 +1,48 @@
+name: cd
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      TARGET: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    defaults:
+      run:
+        working-directory: databricks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@v0.260.0
+        with:
+          version: 0.260.1
+      - name: Validar bundle
+        run: databricks bundle validate -t "$TARGET"
+      - name: Deploy
+        run: databricks bundle deploy -t "$TARGET"
+      - name: Salvar snapshot do bundle no Volume
+        env:
+          BUNDLE_CATALOG: workspace
+          BUNDLE_SCHEMA: binance_gold
+        run: |
+          volume_path="dbfs:/Volumes/${BUNDLE_CATALOG}/${BUNDLE_SCHEMA}/binance_bundle_${TARGET}"
+          snapshot_path="${volume_path}/${GITHUB_SHA}"
+          current_path="${volume_path}/current"
+          databricks fs mkdir "$snapshot_path"
+          databricks fs mkdir "$current_path"
+          databricks fs cp databricks.yml "$snapshot_path/databricks.yml" --overwrite
+          databricks fs cp src "$snapshot_path/src" --recursive --overwrite
+          databricks fs cp dashboards "$snapshot_path/dashboards" --recursive --overwrite
+          databricks fs cp "$snapshot_path/src" "$current_path/src" --recursive --overwrite

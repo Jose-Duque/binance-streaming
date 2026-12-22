@@ -4,8 +4,20 @@
 <meta charset="UTF-8">
 <title>Guia Pipeline de Streaming</title>
 <style>
-    body { font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; max-width: 900px; margin: 0 auto; padding: 20px; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #333; margin: 0; padding: 20px 20px 20px 300px; }
+    .page-content { max-width: 900px; margin: 0 auto; }
+    .side-menu { position: fixed; top: 0; left: 0; bottom: 0; width: 280px; box-sizing: border-box; background: #f7fafc; border-right: 1px solid #cbd5e0; padding: 20px 16px; overflow-y: auto; z-index: 10; }
+    .side-menu h2 { margin: 0 0 12px; border: 0; padding: 0; color: #1a365d; font-size: 18px; }
+    .menu-search { width: 100%; box-sizing: border-box; margin-bottom: 12px; padding: 9px 10px; border: 1px solid #cbd5e0; border-radius: 5px; font: inherit; font-size: 14px; }
+    .menu-search:focus { outline: 2px solid #90cdf4; border-color: #4299e1; }
+    .side-menu nav { display: flex; flex-direction: column; }
+    .side-menu a { display: block; color: #2d3748; text-decoration: none; font-size: 13px; padding: 5px 8px; border-left: 3px solid transparent; border-radius: 3px; }
+    .side-menu a:hover { background: #edf2f7; color: #2b6cb0; }
+    .side-menu a.active { background: #ebf8ff; border-left-color: #2b6cb0; color: #1a365d; font-weight: bold; }
+    .side-menu a.level-3 { padding-left: 18px; font-size: 12px; }
+    .menu-empty { display: none; color: #718096; font-size: 13px; margin: 8px; }
     h1, h2, h3 { color: #1a365d; margin-top: 30px; }
+    h1, h2, h3 { scroll-margin-top: 20px; }
     h1 { border-bottom: 2px solid #2b6cb0; padding-bottom: 10px; }
     h2 { border-bottom: 1px solid #cbd5e0; padding-bottom: 5px; }
     table { border-collapse: collapse; width: 100%; margin: 20px 0; font-size: 14px; }
@@ -16,9 +28,24 @@
     pre code { background-color: transparent; color: inherit; padding: 0; }
     blockquote { border-left: 4px solid #4299e1; background-color: #ebf8ff; margin: 20px 0; padding: 10px 20px; color: #2b6cb0; }
     .diagrama { background-color: #f7fafc; padding: 15px; border: 1px solid #e2e8f0; border-radius: 5px; font-family: monospace; white-space: pre-wrap; font-size: 13px; }
+    @media (max-width: 900px) {
+        body { padding: 150px 16px 20px; }
+        .side-menu { right: 0; width: 100%; height: 130px; bottom: auto; border-right: 0; border-bottom: 1px solid #cbd5e0; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+        .side-menu h2 { margin-bottom: 6px; }
+        .menu-search { margin-bottom: 6px; }
+        .side-menu nav { display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); grid-auto-columns: 220px; overflow-x: auto; padding-bottom: 4px; }
+        .side-menu a.level-3 { display: none; }
+    }
 </style>
 </head>
 <body>
+<aside class="side-menu" aria-label="Menu do guia">
+    <h2>Índice do guia</h2>
+    <input class="menu-search" type="search" placeholder="Buscar seção..." aria-label="Buscar seção">
+    <nav id="menu-links"></nav>
+    <p class="menu-empty">Nenhuma seção encontrada.</p>
+</aside>
+<main class="page-content">
 
 <h1>Projeto de Engenharia de Dados em Tempo Real</h1>
 <p><strong>Binance API + Kafka + Kafka Connect + Spark + ADLS + Databricks Free + MongoDB Atlas + CI/CD</strong></p>
@@ -293,7 +320,7 @@ URIs: https://packages.microsoft.com/repos/azure-cli/
 Suites: ${UBUNTU_CODENAME}
 Components: main
 Architectures: $(dpkg --print-architecture)
-Signed-by: /etc/apt/keyrings/microsoft.gpg" | sudo tee /etc/apt/sources.list.d/azure-cli.sources
+Signed-By: /etc/apt/keyrings/microsoft.gpg" | sudo tee /etc/apt/sources.list.d/azure-cli.sources
 sudo apt update &amp;&amp; sudo apt install -y azure-cli
 az login</code></pre>
 <ul>
@@ -329,6 +356,73 @@ derby.log
 <ul>
     <li><code>connectors/secrets/*</code> ignora tudo na pasta, e <code>!connectors/secrets/.gitkeep</code> abre exceção para o arquivo vazio. <code>.databricks/</code> é o cache local do bundle deploy.</li>
 </ul>
+
+<hr>
+
+<h2>7. Arquivo .env, .gitignore e segredos</h2>
+<p>O arquivo <code>.env.example</code> é commitado no Git sem valores reais e serve de modelo para o time. Copie-o para <code>.env</code>, preencha com as suas credenciais e proteja o arquivo localmente para que ele nunca vá para o repositório.</p>
+
+<pre><code>.env.example (commitado, sem valores reais) → copie para .env e preencha
+# ------------- Azure ADLS Gen2 -------------
+ADLS_ACCOUNT_NAME=SUA_STORAGE_ACCOUNT
+ADLS_ACCOUNT_KEY=SUA_ACCOUNT_KEY
+ADLS_CONTAINER=SEU_CONTAINER
+
+# ------------- Kafka -------------
+# gere com: docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid
+KAFKA_CLUSTER_ID=GERE_UM_UUID
+TOPIC_TRADES=binance.trades
+TOPIC_TICKER=binance.ticker
+TOPIC_DLQ=binance.dlq
+
+# ------------- Binance -------------
+BINANCE_WS_URL=wss://stream.binance.com:9443
+BINANCE_SYMBOLS=btcusdt,ethusdt
+
+# ------------- Spark -------------
+STREAMING_TRIGGER=60 seconds
+BRONZE_RETENTION_DAYS=30
+SILVER_RETENTION_DAYS=180
+
+# ------------- Grafana -------------
+GRAFANA_ADMIN_PASSWORD=TROQUE_ESTA_SENHA</code></pre>
+
+<h3>O que cada variável faz</h3>
+<table>
+    <thead>
+        <tr>
+            <th>Variável</th>
+            <th>O que faz</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr><td><code>ADLS_ACCOUNT_NAME</code></td><td>Nome da storage account. Forma o host <code>NOME.dfs.core.windows.net</code>.</td></tr>
+        <tr><td><code>ADLS_ACCOUNT_KEY</code></td><td>Chave de acesso. O Spark a usa em <code>fs.azure.account.key.*</code>.</td></tr>
+        <tr><td><code>ADLS_CONTAINER</code></td><td>Container (file system) já existente.</td></tr>
+        <tr><td><code>KAFKA_CLUSTER_ID</code></td><td>Identificador único do cluster KRaft. É gravado no disco na formatação do storage do broker. Se mudar depois, o broker não sobe com os dados antigos.</td></tr>
+        <tr><td><code>TOPIC_*</code></td><td>Nomes dos tópicos, centralizados para producer, Spark e conectores usarem os mesmos.</td></tr>
+        <tr><td><code>BINANCE_WS_URL</code></td><td>Endpoint WebSocket. Alternativa só para dados de mercado: <code>wss://data-stream.binance.vision:9443</code>.</td></tr>
+        <tr><td><code>BINANCE_SYMBOLS</code></td><td>Pares separados por vírgula que geram um stream de trade e um de ticker para cada símbolo.</td></tr>
+        <tr><td><code>STREAMING_TRIGGER</code></td><td>Intervalo de cada micro-batch enquanto o <code>spark-streaming</code> estiver ligado. Equilibra latência e custo no ADLS, mas não controla start/stop do serviço.</td></tr>
+        <tr><td><code>*_RETENTION_DAYS</code></td><td>Por quantos dias manter Bronze e Silver (usado no <code>maintenance.py</code>).</td></tr>
+        <tr><td><code>GRAFANA_ADMIN_PASSWORD</code></td><td>Senha do usuário <code>admin</code> do Grafana.</td></tr>
+    </tbody>
+</table>
+
+<p><strong>Criar o <code>.env</code>, restringir permissões e gerar o UUID do Kafka:</strong></p>
+<pre><code>cp .env.example .env
+chmod 600 .env
+docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid</code></pre>
+<ul>
+    <li><code>cp .env.example .env</code>: cria a cópia local que está no <code>.gitignore</code> e receberá os segredos reais.</li>
+    <li><code>chmod 600 .env</code>: garante leitura e escrita apenas para o seu usuário.</li>
+    <li><code>docker run --rm ... random-uuid</code>: gera o UUID aleatório exigido pelo KRaft para preencher <code>KAFKA_CLUSTER_ID</code>.</li>
+</ul>
+
+<blockquote>
+    <p><strong>Segredos fora do <code>.env</code></strong><br>
+    A senha do MongoDB usada pelo Kafka Connect fica em <code>connectors/secrets/mongo.properties</code> (também ignorado pelo Git). No CI/CD, o <code>DATABRICKS_HOST</code> e o <code>DATABRICKS_TOKEN</code> ficam nos <strong>GitHub Secrets</strong>. No Databricks, as credenciais do ADLS vão para um <strong>Secret Scope</strong>.</p>
+</blockquote>
 
 <hr>
 
@@ -1410,9 +1504,9 @@ datasources:
     <li><strong>Subir a stack</strong></li>
 </ol>
 <pre><code>cd ~/projetos/binance-streaming
-make up       # = docker compose --env-file .env -f infra/docker-compose.yml up -d --build
-make ps       # todos "running"/"healthy"; kafka-init "exited (0)"</code></pre>
-<p><code>up -d</code> sobe em segundo plano (<em>detached</em>). <code>--build</code> reconstrói as imagens locais (producer, connect, spark) se algo mudou.</p>
+make pipeline # Kafka/Connect/observabilidade, conectores, Spark Streaming e producer
+make ps       # estado dos serviços; kafka-init deve estar "exited (0)"</code></pre>
+<p>O comando espera o Kafka Connect, aplica os conectores Mongo de forma idempotente, inicia Spark e só então inicia o producer. O Spark retoma do checkpoint; mantenha o Docker e a máquina ligados para continuar ingerindo dados.</p>
 
 <ol start="3">
     <li><strong>Validar os tópicos e o producer</strong></li>
@@ -1426,7 +1520,7 @@ docker logs -f producer</code></pre>
 </ul>
 
 <ol start="4">
-    <li><strong>Criar os conectores do MongoDB</strong></li>
+    <li><strong>Conferir os conectores do MongoDB</strong> (já aplicados pelo <code>make pipeline</code>)</li>
 </ol>
 <pre><code>make connectors
 curl -s localhost:8083/connectors/mongo-sink-trades/status | jq '.connector.state, .tasks[].state'</code></pre>
@@ -1449,11 +1543,12 @@ xdg-open http://localhost:4040   # aba Structured Streaming</code></pre>
 <p>Devem aparecer <code>_delta_log/</code> e as pastas <code>dt=AAAA-MM-DD/</code>.</p>
 
 <ol start="8">
-    <li><strong>Rodar os testes:</strong> <code>make lint &amp;&amp; make test</code>.</li>
-    <li><strong>Publicar o job no Databricks</strong></li>
+    <li><strong>Rodar os testes:</strong> <code>.venv/bin/pytest</code>.</li>
+    <li><strong>Publicar o job no Databricks</strong> (uma vez e após mudanças em <code>databricks/</code>)</li>
 </ol>
-<pre><code>make deploy-dev
-cd databricks &amp;&amp; databricks bundle run gold_ohlc_1m -t dev</code></pre>
+<pre><code>git push origin develop # o CD faz validate e deploy do bundle
+cd databricks &amp;&amp; databricks bundle run gold_ohlc_1m -t dev # execução manual imediata</code></pre>
+<p>No Secret Scope <code>binance</code>, configure as chaves <code>ADLS_ACCOUNT_NAME</code>, <code>ADLS_ACCOUNT_KEY</code> e <code>ADLS_CONTAINER</code>. A Gold roda diariamente às 12:05 (America/Sao_Paulo) e reprocessa as últimas 24 horas.</p>
 
 <ol start="10">
     <li><strong>Validar a Gold no SQL Editor:</strong> <code>SELECT * FROM workspace.binance_gold.ohlc_1m ORDER BY window_start DESC LIMIT 20;</code>. Depois, confira <code>gold/ohlc_1m</code> no ADLS.</li>
@@ -1490,5 +1585,64 @@ docker system df</code></pre>
     </tbody>
 </table>
 
+<script>
+    (function () {
+        const menu = document.getElementById('menu-links');
+        const search = document.querySelector('.menu-search');
+        const emptyMessage = document.querySelector('.menu-empty');
+        const headings = Array.from(document.querySelectorAll('.page-content h2, .page-content h3'));
+        const usedIds = new Set(Array.from(document.querySelectorAll('[id]')).map(element => element.id));
+
+        function createId(text, index) {
+            let id = text
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'secao';
+            let uniqueId = id;
+            let suffix = 2;
+            while (usedIds.has(uniqueId)) {
+                uniqueId = id + '-' + suffix++;
+            }
+            usedIds.add(uniqueId);
+            return uniqueId;
+        }
+
+        headings.forEach((heading, index) => {
+            if (!heading.id) heading.id = createId(heading.textContent, index);
+
+            const link = document.createElement('a');
+            link.href = '#' + heading.id;
+            link.textContent = heading.textContent.trim();
+            link.className = heading.tagName.toLowerCase() === 'h3' ? 'level-3' : 'level-2';
+            menu.appendChild(link);
+        });
+
+        search.addEventListener('input', function () {
+            const query = search.value.trim().toLowerCase();
+            let visibleCount = 0;
+            menu.querySelectorAll('a').forEach(link => {
+                const matches = link.textContent.toLowerCase().includes(query);
+                link.hidden = !matches;
+                if (matches) visibleCount++;
+            });
+            emptyMessage.style.display = visibleCount === 0 ? 'block' : 'none';
+        });
+
+        const links = Array.from(menu.querySelectorAll('a'));
+        const observer = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                links.forEach(link => {
+                    link.classList.toggle('active', link.hash === '#' + entry.target.id);
+                });
+            });
+        }, { rootMargin: '-15% 0px -70% 0px', threshold: 0 });
+
+        headings.forEach(heading => observer.observe(heading));
+    })();
+</script>
+</main>
 </body>
 </html>
