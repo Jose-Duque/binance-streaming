@@ -252,13 +252,12 @@ def main(argv: list[str] | None = None) -> None:
 
     spark = SparkSession.builder.appName("binance-gold-ohlc-1m").getOrCreate()
     spark.conf.set("spark.sql.session.timeZone", "UTC")
-    gold = None
     try:
         trades = spark.createDataFrame(silver.to_pandas())
         start_utc = start.replace(tzinfo=None)
         end_utc = end.replace(tzinfo=None)
         trades = trades.where((F.col("trade_time") >= F.lit(start_utc)) & (F.col("trade_time") < F.lit(end_utc)))
-        gold = build_ohlc_1m(trades).cache()
+        gold = build_ohlc_1m(trades)
         row_count = gold.count()
         if row_count == 0:
             log.warning("nenhum candle foi produzido no intervalo solicitado")
@@ -269,8 +268,6 @@ def main(argv: list[str] | None = None) -> None:
         export_to_adls(gold_uri, arrow_gold, storage_options)
         log.info("Gold atualizada: %d candles em %s", row_count, gold_uri)
     finally:
-        if gold is not None:
-            gold.unpersist()
         spark.stop()
 
 
