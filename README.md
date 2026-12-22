@@ -11,10 +11,9 @@ A fonte Mermaid também está em [docs/diagrams/arquitetura.md](docs/diagrams/ar
 
 Vídeo da arquitetura:
 
-<video controls width="100%">
-  <source src="docs/assets/arquitetura-binance-linkedin.webm" type="video/webm">
-  Seu navegador não suporta vídeo WebM. [Abrir o arquivo](docs/assets/arquitetura-binance-linkedin.webm).
-</video>
+<video controls="controls" width="100%" src="https://github.com/Jose-Duque/binance-streaming/raw/refs/heads/develop/docs/assets/arquitetura-binance-linkedin.webm"></video>
+
+[Abrir/baixar o vídeo](docs/assets/arquitetura-binance-linkedin.webm).
 
 ```mermaid
 flowchart LR
