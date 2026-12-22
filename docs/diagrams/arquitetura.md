@@ -1,3 +1,4 @@
+```mermaid
 flowchart TB
     %% =========================================================
     %% FONTES E DESTINOS EXTERNOS
@@ -140,3 +141,4 @@ flowchart TB
     style MEDALLION fill:#F8FAFC,stroke:#64748B,stroke-width:2px
     style DBX fill:#FFFBEB,stroke:#EAB308,stroke-width:2px
     style MON fill:#FAF5FF,stroke:#C084FC,stroke-width:2px
+```

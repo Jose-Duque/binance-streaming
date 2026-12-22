@@ -2,6 +2,11 @@
 .env
 !.env.example
 
+# Connector secrets
+connectors/secrets/*
+!connectors/secrets/.gitkeep
+!connectors/secrets/mongo.properties.example
+
 # Python
 .venv/
 venv/

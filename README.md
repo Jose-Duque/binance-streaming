@@ -9,12 +9,6 @@ análise histórica em camadas Bronze, Silver e Gold no ADLS/Databricks.
 O diagrama Mermaid abaixo resume os dois caminhos de dados e a observabilidade.
 A fonte Mermaid também está em [docs/diagrams/arquitetura.md](docs/diagrams/arquitetura.md).
 
-Vídeo da arquitetura:
-
-<video controls="controls" width="100%" src="https://github.com/Jose-Duque/binance-streaming/raw/refs/heads/develop/docs/assets/arquitetura-binance-linkedin.webm"></video>
-
-[Abrir/baixar o vídeo](docs/assets/arquitetura-binance-linkedin.webm).
-
 ```mermaid
 flowchart LR
     Binance["Binance WebSocket<br/>trades e ticker"] --> Producer["producer/app.py"]
@@ -34,6 +28,22 @@ flowchart LR
     Kafka -.-> Exporter["kafka-exporter"]
     Exporter -.-> Prometheus["Prometheus"]
     Prometheus -.-> Grafana["Grafana"]
+
+    classDef external fill:#E3F2FD,stroke:#1565C0,color:#0D47A1,stroke-width:2px
+    classDef ingest fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20,stroke-width:2px
+    classDef integration fill:#E1F5FE,stroke:#039BE5,color:#01579B,stroke-width:2px
+    classDef kafka fill:#FFF3E0,stroke:#EF6C00,color:#E65100,stroke-width:2px
+    classDef medallion fill:#ECEFF1,stroke:#607D8B,color:#263238,stroke-width:2px
+    classDef gold fill:#FFF8E1,stroke:#F9A825,color:#F57F17,stroke-width:2px
+    classDef monitoring fill:#F3E5F5,stroke:#8E24AA,color:#4A148C,stroke-width:2px
+
+    class Binance,Atlas external
+    class Producer,Spark ingest
+    class Kafka kafka
+    class Connect integration
+    class Bronze,Silver medallion
+    class Gold,GoldADLS,UnityCatalog,Queries gold
+    class Exporter,Prometheus,Grafana monitoring
 ```
 
 ### Fluxo de dados
@@ -43,8 +53,9 @@ flowchart LR
 2. Kafka Connect lê esses tópicos e grava no MongoDB usando as configurações
    `connectors/mongo-sink-*.json`. A URI fica em
    `connectors/secrets/mongo.properties`.
-3. Em paralelo, Spark Structured Streaming consome Kafka: grava eventos raw em
-   Bronze no ADLS e transforma trades e ticker em tabelas Delta Silver.
+3. Em paralelo, o código Spark Structured Streaming implementa o consumo de Kafka,
+   Bronze e Silver. O Compose local força `ADLS_WRITES_ENABLED=false`; portanto,
+   essa execução não grava no ADLS por padrão. O Job Gold lê a Silver já existente.
 4. Após o merge para `main`, o workflow publica o bundle e executa o Job Gold.
    Ele lê `silver/trades` no ADLS, calcula candles OHLC de 1 minuto e faz upsert
    em `workspace.binance_gold.ohlc_1m` e em `gold/ohlc_1m` no ADLS.
@@ -143,9 +154,17 @@ para `KAFKA_CLUSTER_ID` em `.env`:
 docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid
 ```
 
-Configure a URI do MongoDB em `connectors/secrets/mongo.properties`, no formato
-`MONGO_URI=...`. Não coloque essa credencial no repositório. O Kafka Connect
-substitui o valor do sink a partir desse arquivo.
+Crie `connectors/secrets/mongo.properties` a partir do template e configure a URI
+do MongoDB no formato `MONGO_URI=...`:
+
+```bash
+cp -n connectors/secrets/mongo.properties.example connectors/secrets/mongo.properties
+```
+
+O arquivo real é ignorado pelo Git; não versione credenciais. A URI já esteve
+versionada, então rotacione qualquer credencial válida que tenha sido usada.
+Remover o arquivo atual não apaga versões anteriores do histórico Git. O Kafka
+Connect substitui o valor do sink a partir desse arquivo.
 
 ### 2. Subir a pipeline
 
@@ -163,8 +182,10 @@ make pipeline
 
 Esse target inicia Kafka, Kafka Connect, Kafka UI, exporter, Prometheus e
 Grafana; inicia o serviço Mongo local; aplica os conectores com
-`connectors/deploy.sh`; depois inicia Spark Streaming e o producer. O sink usa
-a URI configurada em `connectors/secrets/mongo.properties`.
+`connectors/deploy.sh`; depois inicia o serviço Spark e o producer. Como o
+Compose força `ADLS_WRITES_ENABLED=false`, o processo Spark termina sem gravar
+Bronze/Silver no ADLS. O sink usa a URI configurada em
+`connectors/secrets/mongo.properties`.
 
 Para reaplicar os conectores sem subir a stack, Kafka Connect já deve estar
 acessível em `http://localhost:8083`:
