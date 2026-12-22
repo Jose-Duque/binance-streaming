@@ -49,17 +49,17 @@
 
 <h1>Projeto de Engenharia de Dados em Tempo Real</h1>
 <p><strong>Binance API + Kafka + Kafka Connect + Spark + ADLS + Databricks Free + MongoDB Atlas + CI/CD</strong></p>
-<p>Este guia transforma o roteiro do documento <code>Projeto_Engenharia_Dados_Streaming.docx</code> em uma implementação completa, para rodar em uma máquina <strong>Linux Mint</strong> com Docker. Ele traz cada arquivo do projeto, cada comando e a explicação do que cada configuração faz. Só há custo no <strong>ADLS da Azure</strong> (o seu container já existente). Todo o resto usa camadas gratuitas.</p>
+<p>Este guia descreve a implementação do projeto para rodar em uma máquina <strong>Linux Mint</strong> com Docker. Os caminhos indicados apontam para os arquivos versionados, que são a fonte de verdade quando um exemplo deste guia divergir. Os serviços gratuitos ainda podem ter limites ou mudar de plano; o armazenamento e as operações no <strong>ADLS da Azure</strong> podem gerar custos.</p>
 
 <blockquote>
     <p><strong>Como usar este guia</strong><br>
-    Siga as seções na ordem. Cada bloco cinza escuro traz no topo o caminho do arquivo a criar (ex.: <code>infra/docker-compose.yml</code>) e tem o botão <strong>copiar</strong>. Os valores em MAIÚSCULAS, como <code>SUA_ACCOUNT_KEY</code>, são <strong>placeholders</strong>: troque pelos seus valores reais <strong>somente</strong> no <code>.env</code> e nos arquivos de segredo, que nunca vão para o Git.</p>
+    Siga as seções na ordem. Os valores em MAIÚSCULAS, como <code>SUA_ACCOUNT_KEY</code>, são <strong>placeholders</strong>. Credenciais devem ficar fora do Git. Confira o estado real de versionamento dos arquivos de segredo antes de inserir valores reais.</p>
 </blockquote>
 
 <hr>
 
 <h2>1. Visão geral e arquitetura</h2>
-<p><strong>Objetivo:</strong> consumir em tempo real os trades e o ticker da Binance, publicá-los no Kafka, gravar uma cópia operacional no MongoDB Atlas (consulta rápida do "agora") e montar a arquitetura <strong>Medallion</strong> (Bronze → Silver → Gold) em Delta Lake no ADLS. A Gold é calculada no Databricks Free e exposta em dashboards.</p>
+<p><strong>Objetivo:</strong> consumir em tempo real os trades e o ticker da Binance, publicá-los no Kafka, persistir uma cópia operacional no MongoDB Atlas e organizar os dados em camadas <strong>Medallion</strong> (Bronze → Silver → Gold) no ADLS. O código Spark implementa Bronze e Silver, mas o Compose local desativa gravações no ADLS por segurança; Databricks lê a Silver existente e grava a Gold após o deploy em <code>main</code>. O MongoDB ainda não é consumido por uma API ou dashboard do projeto.</p>
 
 <div class="diagrama">
 [Binance WebSocket] (stream combinado @trade + @ticker)
@@ -67,22 +67,22 @@
 [Producer Python] (Docker) normaliza o JSON e publica no Kafka
 ↓
 [Apache Kafka (KRaft)] tópicos binance.trades, binance.ticker, binance.dlq
-↓ <i>o mesmo tópico é consumido por 3 caminhos independentes</i> ↓
+↓ <i>dois caminhos de processamento; observabilidade acompanha os serviços</i> ↓
 </div>
 
 <ol>
-    <li><strong>Kafka Connect + MongoDB Sink</strong> → MongoDB Atlas M0 : coleção <code>trades</code> (TTL) e <code>ticker</code> (upsert por símbolo). Erros vão para a DLQ.</li>
-    <li><strong>Spark 3.5 local (Docker)</strong> Structured Streaming: Kafka → <strong>Bronze</strong> (raw) → <strong>Silver</strong> (tipada, deduplicada) em Delta no ADLS.</li>
+    <li><strong>Kafka Connect + MongoDB Sink</strong> → MongoDB Atlas: coleção <code>trades</code> (chave por símbolo e ID do trade) e <code>ticker</code> (upsert por símbolo). Erros vão para a DLQ. O TTL é uma configuração manual opcional, não provisionada pelo projeto.</li>
+    <li><strong>Spark 3.5 local (Docker)</strong> implementa Structured Streaming de Kafka → <strong>Bronze</strong> (raw) → <strong>Silver</strong> (tipada, deduplicada). O Compose mantém <code>ADLS_WRITES_ENABLED=false</code>, portanto não grava nessas camadas sem uma alteração explícita da configuração.</li>
     <li><strong>Observabilidade</strong> Kafka UI, kafka-exporter, Prometheus, Grafana, Spark UI.</li>
 </ol>
 
-<p><em>(O ADLS Gen2 (seu container) com <code>bronze/</code> · <code>silver/</code> · <code>gold/</code> · <code>checkpoints/</code> é lido/escrito pelo Spark e pelo Databricks).</em></p>
+<p><em>(O ADLS Gen2 existente contém <code>bronze/</code>, <code>silver/</code> e <code>gold/</code>; o job Gold lê Silver e grava Gold. O serviço Spark local está protegido contra gravação por padrão.)</em></p>
 
-<p><strong>Databricks Free (job agendado, serverless)</strong><br>
-Lê a Silver com <code>deltalake</code>, calcula OHLC de 1 min, faz MERGE no Unity Catalog, devolve a Gold ao ADLS e alimenta o Dashboard AI/BI.</p>
+<p><strong>Databricks (job serverless)</strong><br>
+Lê a Silver com <code>deltalake</code>, calcula OHLC de 1 min, faz MERGE no Unity Catalog e devolve a Gold ao ADLS. O workflow de CD executa o job após deploy em <code>main</code>; o agendamento configurado no bundle permanece pausado. O bundle não provisiona um dashboard AI/BI.</p>
 
 <p><strong>Git + GitHub Actions</strong><br>
-CI: <code>ruff</code> + <code>pytest</code>. CD: <code>databricks bundle deploy</code>.</p>
+CI: <code>ruff</code> + <code>pytest</code>. CD em <code>main</code>: valida e publica o bundle, copia o código para o Volume do Unity Catalog e executa o job Gold com gravação habilitada no ADLS.</p>
 
 <h3>Papel de cada componente</h3>
 <table>
@@ -96,13 +96,13 @@ CI: <code>ruff</code> + <code>pytest</code>. CD: <code>databricks bundle deploy<
     </thead>
     <tbody>
         <tr><td><strong>Fonte</strong></td><td>Binance WebSocket público</td><td>Eventos de trade e ticker 24h, sem precisar de API key</td><td>Grátis</td></tr>
-        <tr><td><strong>Ingestão</strong></td><td>Producer Python (<code>websockets</code> + <code>confluent-kafka</code>)</td><td>Mantém a conexão WebSocket, normaliza e publica no Kafka com garantia de entrega (<code>acks=all</code>, idempotência)</td><td>Grátis</td></tr>
+        <tr><td><strong>Ingestão</strong></td><td>Producer Python (<code>websockets</code> + <code>confluent-kafka</code>)</td><td>Mantém a conexão WebSocket, normaliza e publica no Kafka com <code>acks=all</code> e idempotência configurados</td><td>Grátis</td></tr>
         <tr><td><strong>Mensageria</strong></td><td>Apache Kafka 3.9 (modo KRaft)</td><td>Buffer durável. Desacopla quem produz de quem consome e permite</td><td>Grátis</td></tr>
         <tr><td><strong>Integração</strong></td><td>Kafka Connect + MongoDB Sink Connector</td><td>Leva os dados do Kafka ao MongoDB sem código, com retry e DLQ</td><td>Grátis</td></tr>
-        <tr><td><strong>Serving em tempo real</strong></td><td>MongoDB Atlas M0</td><td>Último preço por símbolo e trades recentes, para APIs ou apps</td><td>Grátis (512 MB)</td></tr>
-        <tr><td><strong>Processamento streaming</strong></td><td>Apache Spark 3.5 + Delta Lake (local)</td><td>Bronze e Silver contínuos</td><td>Grátis</td></tr>
+        <tr><td><strong>Persistência operacional</strong></td><td>MongoDB Atlas</td><td>Kafka Connect persiste ticker e trades; não há API consumidora implementada</td><td>Conforme plano Atlas</td></tr>
+        <tr><td><strong>Processamento streaming</strong></td><td>Apache Spark 3.5 + Delta Lake (local)</td><td>Implementa Bronze e Silver; gravações locais no ADLS desativadas por padrão no Compose</td><td>Grátis</td></tr>
         <tr><td><strong>Storage</strong></td><td>ADLS Gen2 + Delta Lake</td><td>Persistência do Medallion</td><td>pago (seu)</td></tr>
-        <tr><td><strong>Gold / Analytics</strong></td><td>Databricks Free Edition</td><td>Agregações, tabela no Unity Catalog, SQL e dashboards</td><td>Grátis</td></tr>
+        <tr><td><strong>Gold / Analytics</strong></td><td>Databricks</td><td>Agregações e tabela no Unity Catalog; job iniciado pelo CD após merge em <code>main</code></td><td>Conforme edição e uso</td></tr>
         <tr><td><strong>CI/CD</strong></td><td>GitHub Actions + Databricks Asset Bundles</td><td>Testes automáticos e deploy do job</td><td>Grátis*</td></tr>
         <tr><td><strong>Observabilidade</strong></td><td>Prometheus + Grafana + Kafka UI</td><td>Lag, throughput, DLQ e alertas</td><td>Grátis</td></tr>
     </tbody>
@@ -124,8 +124,8 @@ CI: <code>ruff</code> + <code>pytest</code>. CD: <code>databricks bundle deploy<
         <tr><td>Zookeeper/KRaft</td><td>Somente KRaft</td><td>Zookeeper foi descontinuado no Kafka. KRaft tem um container a menos.</td></tr>
         <tr><td>Azure Monitor / Log Analytics</td><td>Prometheus + Grafana</td><td>Azure Monitor/Log Analytics cobram por GB ingerido. Prometheus + Grafana é gratuito e roda no seu Docker.</td></tr>
         <tr><td>Key Vault</td><td><code>.env</code> local + Databricks Secret Scope + GitHub Secrets</td><td>Key Vault é pago por operação. As três alternativas são gratuitas.</td></tr>
-        <tr><td>Coluna "HA = Sim"</td><td>Um broker local (sem HA)</td><td>Na máquina local não há alta disponibilidade. A seção 8 mostra como escalar para 3 brokers.</td></tr>
-        <tr><td>(não existia)</td><td>MongoDB Atlas</td><td>Camada de consulta em tempo real, pedida por você.</td></tr>
+        <tr><td>Coluna "HA = Sim"</td><td>Um broker local (sem HA)</td><td>Na máquina local não há alta disponibilidade. O Compose atual não configura um cluster de 3 brokers.</td></tr>
+        <tr><td>(não existia)</td><td>MongoDB Atlas</td><td>Persistência operacional pelo Kafka Connect, incluída para uma possível API futura; não há consumidor/API implementado.</td></tr>
     </tbody>
 </table>
 
@@ -142,22 +142,22 @@ CI: <code>ruff</code> + <code>pytest</code>. CD: <code>databricks bundle deploy<
     </thead>
     <tbody>
         <tr><td>Somente compute <strong>serverless</strong>, sem clusters customizados</td><td>Não dá para instalar JARs nem configurar <code>spark.hadoop.*</code> no cluster</td><td>O job usa só bibliotecas Python, via <code>environments</code> do bundle</td></tr>
-        <tr><td>Streaming apenas com <code>trigger(availableNow=True)</code></td><td>Sem stream contínuo (o erro é <code>INFINITE_STREAMING_TRIGGER_NOT_SUPPORTED</code>)</td><td>O streaming contínuo roda local. O Databricks roda em lote agendado (de hora em hora)</td></tr>
+        <tr><td>O job Gold é executado em lote</td><td>Não consome Kafka continuamente nem processa eventos em tempo real</td><td>O Spark implementa Bronze e Silver, mas o Compose local desativa gravações no ADLS; o CD executa Gold após deploy em <code>main</code> sobre Silver existente. O schedule do bundle está pausado.</td></tr>
         <tr><td>Saída de internet restrita a domínios confiáveis</td><td>Não alcança o Kafka da sua máquina</td><td>O Databricks fala apenas com o ADLS (o acesso pelo SDK/ <code>deltalake</code> funciona)</td></tr>
-        <tr><td><code>spark.conf.set("fs.azure...")</code> bloqueado e sem credencial Azure no Unity Catalog</td><td>Não é possível usar <code>spark.read.load("abfss://...")</code></td><td>Biblioteca <code>deltalake</code> (delta-rs) com a account key lê e escreve Delta direto no</td></tr>
-        <tr><td>5 tasks concorrentes por conta; 1 SQL Warehouse 2X-Small; cota diária</td><td>Se a cota estourar, o compute para até o dia seguinte</td><td>Job de 1 task, com <code>max_concurrent_runs: 1</code>, a cada hora</td></tr>
+        <tr><td><code>spark.conf.set("fs.azure...")</code> bloqueado e sem credencial Azure no Unity Catalog</td><td>Não é possível usar <code>spark.read.load("abfss://...")</code></td><td>Biblioteca <code>deltalake</code> (delta-rs) com a account key lê e escreve tabelas Delta diretamente no ADLS.</td></tr>
+        <tr><td>Limites de compute e cota da edição</td><td>Execuções podem ser limitadas pela edição do workspace</td><td>O job tem uma task e <code>max_concurrent_runs: 1</code>; o agendamento não está ativo.</td></tr>
         <tr><td>Uso não comercial; conta pode ser removida por inatividade</td><td>Não usar dados sigilosos</td><td>Só dados públicos de mercado</td></tr>
     </tbody>
 </table>
 
 <blockquote>
     <p><strong>Então o Databricks Free serve para quê?</strong><br>
-    Ele faz a <strong>Gold</strong>: OHLC de 1 minuto, VWAP, volume e número de trades. Também é onde fica a tabela governada no <strong>Unity Catalog</strong>, os <strong>Dashboards AI/BI</strong>, o <strong>SQL Editor</strong>, o <strong>Genie</strong> (perguntas em linguagem natural) e o alvo do <strong>CD</strong> com Asset Bundles. É o mesmo fluxo de trabalho de um ambiente corporativo.</p>
+    Ele faz a <strong>Gold</strong>: OHLC de 1 minuto, VWAP, volume e número de trades, e mantém a tabela no <strong>Unity Catalog</strong>. O bundle configura o job e a tabela, mas não cria dashboards AI/BI nem recursos do Genie; esses recursos podem ser configurados manualmente na interface do workspace.</p>
 </blockquote>
 
 <blockquote>
     <p><strong>Plano B</strong><br>
-    Se o Databricks mudar as regras e bloquear o acesso ao ADLS, rode o mesmo <code>gold_job.py</code> no Spark local (seção 11.6) e use o Databricks só com uma cópia em Volume.</p>
+    A execução local de Gold não está implementada; consulte a seção 11.4 antes de considerar essa alternativa.</p>
 </blockquote>
 
 <hr>
@@ -234,7 +234,7 @@ sudo apt install -y git curl unzip jq make python3 python3-venv python3-pip open
         <tr><td><code>curl</code></td><td>Requisições HTTP no terminal (REST do Kafka Connect, downloads).</td></tr>
         <tr><td><code>unzip</code></td><td>Usado pelo instalador do Databricks CLI.</td></tr>
         <tr><td><code>jq</code></td><td>Formata e filtra JSON no terminal (ex.: status dos conectores).</td></tr>
-        <tr><td><code>make</code></td><td>Executa os atalhos do <code>Makefile</code> (<code>make up</code>, <code>make test</code>...).</td></tr>
+        <tr><td><code>make</code></td><td>Executa os atalhos definidos no <code>Makefile</code>, como <code>make pipeline</code>, <code>make connectors</code> e <code>make logs</code>.</td></tr>
         <tr><td><code>python3-venv</code>, <code>python3-pip</code></td><td>Ambientes virtuais isolados e o gerenciador de pacotes Python. O Mint 22 traz Python 3.12, que atende ao requisito "3.11+" do documento.</td></tr>
         <tr><td><code>openjdk-17-jdk-headless</code></td><td>Java 17 sem interface gráfica. <strong>Só é necessário para rodar os testes PySpark fora do Docker</strong> (o PySpark sobe uma JVM). Os containers já trazem o próprio Java.</td></tr>
     </tbody>
@@ -331,31 +331,25 @@ az login</code></pre>
 
 <h2>6. Arquivos base e .gitignore</h2>
 <pre><code>.gitignore
-# segredos
 .env
+!.env.example
+
+# Connector secrets
 connectors/secrets/*
 !connectors/secrets/.gitkeep
+!connectors/secrets/mongo.properties.example
 
-# python
-__pycache__/
-*.pyc
+# Python
 .venv/
+venv/
+__pycache__/
+*.py[cod]
 .pytest_cache/
 .ruff_cache/
 .coverage
-coverage.xml
 htmlcov/
-
-# spark / delta local
-spark-warehouse/
-metastore_db/
-derby.log
-
-# databricks bundle
-.databricks/</code></pre>
-<ul>
-    <li><code>connectors/secrets/*</code> ignora tudo na pasta, e <code>!connectors/secrets/.gitkeep</code> abre exceção para o arquivo vazio. <code>.databricks/</code> é o cache local do bundle deploy.</li>
-</ul>
+</code></pre>
+<p>O <code>.gitignore</code> ignora os arquivos reais de segredo em <code>connectors/secrets/</code>, preservando apenas o template e o <code>.gitkeep</code>. O arquivo <code>mongo.properties</code> já esteve versionado; rotacione qualquer credencial válida que tenha sido usada. A remoção atual não apaga versões anteriores do histórico Git.</p>
 
 <hr>
 
@@ -377,7 +371,7 @@ TOPIC_DLQ=binance.dlq
 
 # ------------- Binance -------------
 BINANCE_WS_URL=wss://stream.binance.com:9443
-BINANCE_SYMBOLS=btcusdt,ethusdt
+SYMBOLS=BTCUSDT,ETHUSDT
 
 # ------------- Spark -------------
 STREAMING_TRIGGER=60 seconds
@@ -385,7 +379,10 @@ BRONZE_RETENTION_DAYS=30
 SILVER_RETENTION_DAYS=180
 
 # ------------- Grafana -------------
-GRAFANA_ADMIN_PASSWORD=TROQUE_ESTA_SENHA</code></pre>
+GRAFANA_ADMIN_PASSWORD=TROQUE_ESTA_SENHA
+
+# ------------- Mongo Express (opcional) -------------
+MONGO_EXPRESS_PASSWORD=TROQUE_ESTA_SENHA</code></pre>
 
 <h3>O que cada variável faz</h3>
 <table>
@@ -402,10 +399,11 @@ GRAFANA_ADMIN_PASSWORD=TROQUE_ESTA_SENHA</code></pre>
         <tr><td><code>KAFKA_CLUSTER_ID</code></td><td>Identificador único do cluster KRaft. É gravado no disco na formatação do storage do broker. Se mudar depois, o broker não sobe com os dados antigos.</td></tr>
         <tr><td><code>TOPIC_*</code></td><td>Nomes dos tópicos, centralizados para producer, Spark e conectores usarem os mesmos.</td></tr>
         <tr><td><code>BINANCE_WS_URL</code></td><td>Endpoint WebSocket. Alternativa só para dados de mercado: <code>wss://data-stream.binance.vision:9443</code>.</td></tr>
-        <tr><td><code>BINANCE_SYMBOLS</code></td><td>Pares separados por vírgula que geram um stream de trade e um de ticker para cada símbolo.</td></tr>
+        <tr><td><code>SYMBOLS</code></td><td>Pares separados por vírgula que geram um stream de trade e um de ticker para cada símbolo.</td></tr>
         <tr><td><code>STREAMING_TRIGGER</code></td><td>Intervalo de cada micro-batch enquanto o <code>spark-streaming</code> estiver ligado. Equilibra latência e custo no ADLS, mas não controla start/stop do serviço.</td></tr>
         <tr><td><code>*_RETENTION_DAYS</code></td><td>Por quantos dias manter Bronze e Silver (usado no <code>maintenance.py</code>).</td></tr>
         <tr><td><code>GRAFANA_ADMIN_PASSWORD</code></td><td>Senha do usuário <code>admin</code> do Grafana.</td></tr>
+        <tr><td><code>MONGO_EXPRESS_PASSWORD</code></td><td>Senha HTTP do Mongo Express, usada somente no perfil local opcional <code>mongo-local</code>.</td></tr>
     </tbody>
 </table>
 
@@ -421,12 +419,14 @@ docker run --rm apache/kafka:3.9.1 /opt/kafka/bin/kafka-storage.sh random-uuid</
 
 <blockquote>
     <p><strong>Segredos fora do <code>.env</code></strong><br>
-    A senha do MongoDB usada pelo Kafka Connect fica em <code>connectors/secrets/mongo.properties</code> (também ignorado pelo Git). No CI/CD, o <code>DATABRICKS_HOST</code> e o <code>DATABRICKS_TOKEN</code> ficam nos <strong>GitHub Secrets</strong>. No Databricks, as credenciais do ADLS vão para um <strong>Secret Scope</strong>.</p>
+    O Kafka Connect lê a URI do MongoDB de <code>connectors/secrets/mongo.properties</code>. Crie-o a partir de <code>mongo.properties.example</code>, substitua o placeholder localmente e não versione o arquivo real. Credenciais que já tenham sido usadas devem ser rotacionadas; removê-las do commit atual não apaga o histórico remoto. No CI/CD, o <code>DATABRICKS_HOST</code> e o <code>DATABRICKS_TOKEN</code> ficam nos <strong>GitHub Secrets</strong>. No Databricks, as credenciais do ADLS vão para um <strong>Secret Scope</strong>.</p>
 </blockquote>
+<pre><code>cp -n connectors/secrets/mongo.properties.example connectors/secrets/mongo.properties</code></pre>
 
 <hr>
 
 <h2>8. Infraestrutura local: docker-compose.yml</h2>
+<p>O bloco abaixo é um recorte ilustrativo, não substitui o arquivo completo <code>infra/docker-compose.yml</code>. A configuração atual usa perfis para Spark e Mongo local, define <code>restart: "no"</code> e força <code>ADLS_WRITES_ENABLED=false</code> nos serviços Spark. O Compose completo é a fonte de verdade.</p>
 <pre><code>infra/docker-compose.yml
 name: binance-pipeline
 
@@ -454,7 +454,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_NUM_PARTITIONS: 3
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_RETENTION_HOURS: 72
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -463,7 +463,7 @@ services:
       timeout: 10s
       retries: 12
       start_period: 20s
-    restart: unless-stopped
+    restart: "no"
 
   kafka-init:
     image: apache/kafka:3.9.1
@@ -471,6 +471,10 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+    environment:
+      TOPIC_TRADES: ${TOPIC_TRADES}
+      TOPIC_TICKER: ${TOPIC_TICKER}
+      TOPIC_DLQ: ${TOPIC_DLQ}
     entrypoint: ["/bin/bash", "-c"]
     command: |
       "set -e
@@ -519,7 +523,7 @@ services:
       timeout: 5s
       retries: 20
       start_period: 40s
-    restart: unless-stopped
+    restart: "no"
 
   producer:
     build: ../producer
@@ -531,30 +535,34 @@ services:
     env_file: ../.env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-    restart: unless-stopped
+    restart: "no"
 
   spark-streaming:
     build: ../streaming
     image: binance/spark-streaming:1.0
     container_name: spark-streaming
+    profiles: ["streaming"]
     depends_on:
       kafka-init:
         condition: service_completed_successfully
     env_file: ../.env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      ADLS_WRITES_ENABLED: "false"
     command: ["/opt/app/run.sh", "/opt/app/src/pipeline/app.py"]
     ports:
       - "4040:4040"
     volumes:
       - ivy-cache:/opt/ivy
-    restart: unless-stopped
+    restart: "no"
 
   spark-maintenance:
     image: binance/spark-streaming:1.0
     container_name: spark-maintenance
     profiles: ["manual"]
     env_file: ../.env
+    environment:
+      ADLS_WRITES_ENABLED: "false"
     command: ["/opt/app/run.sh", "/opt/app/src/pipeline/maintenance.py"]
     volumes:
       - ivy-cache:/opt/ivy
@@ -572,7 +580,7 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
-    restart: unless-stopped
+    restart: "no"
 
   kafka-exporter:
     image: danielqsj/kafka-exporter:v1.9.0
@@ -583,7 +591,7 @@ services:
     command: ["--kafka.server=kafka:19092"]
     ports:
       - "9308:9308"
-    restart: unless-stopped
+    restart: "no"
 
   prometheus:
     image: prom/prometheus:v3.5.0
@@ -596,7 +604,7 @@ services:
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
-    restart: unless-stopped
+    restart: "no"
 
   grafana:
     image: grafana/grafana:12.0.2
@@ -612,7 +620,7 @@ services:
       - grafana-data:/var/lib/grafana
     ports:
       - "3000:3000"
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
   kafka-data:
@@ -647,9 +655,9 @@ volumes:
         <tr><td><code>KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"</code></td><td>Impede a criação acidental de tópicos por nome digitado errado. Os tópicos são criados explicitamente no <code>kafka-init</code>.</td></tr>
         <tr><td><code>KAFKA_NUM_PARTITIONS: 3</code></td><td>Partições padrão quando um tópico é criado sem informar.</td></tr>
         <tr><td><code>KAFKA_LOG_DIRS + volumes</code></td><td>Onde as mensagens ficam em disco. O volume nomeado <code>kafka-data</code> preserva os dados entre reinicializações.</td></tr>
-        <tr><td><code>KAFKA_LOG_RETENTION_HOURS: 168</code></td><td>Retenção padrão de 7 dias (cada tópico pode sobrescrever).</td></tr>
+        <tr><td><code>KAFKA_LOG_RETENTION_HOURS: 72</code></td><td>Retenção padrão de 3 dias. Os tópicos têm retenções próprias: 7 dias para trades/ticker e 14 dias para a DLQ.</td></tr>
         <tr><td><code>healthcheck</code></td><td>O Docker roda o comando a cada 10 s. <code>kafka-broker-api-versions.sh</code> só responde quando o broker está pronto. Os outros serviços usam <code>condition: service_healthy</code> para esperar.</td></tr>
-        <tr><td><code>restart: unless-stopped</code></td><td>Reinicia o container se ele cair ou se a máquina reiniciar, exceto se você o parou manualmente.</td></tr>
+        <tr><td><code>restart: "no"</code></td><td>Os serviços não reiniciam automaticamente após falha ou reinício da máquina; inicie novamente com os comandos do Makefile.</td></tr>
     </tbody>
 </table>
 
@@ -671,10 +679,10 @@ volumes:
         <tr><td><code>ROUTES</code></td><td>Direciona cada tipo de evento (<code>e</code>) para o seu tópico.</td></tr>
         <tr><td><code>key=event["symbol"]</code></td><td>A chave define a partição (<em>hash</em>). Todos os eventos de BTCUSDT caem na mesma partição, o que <strong>preserva a ordem</strong> por símbolo.</td></tr>
         <tr><td><code>producer.poll(0)</code></td><td>Processa os callbacks de entrega sem bloquear.</td></tr>
-        <tr><td><code>BufferError</code></td><td>A fila local do librdkafka encheu (broker lento). O código espera, com <code>poll(1)</code>, e tenta de novo, sem perder a mensagem.</td></tr>
+        <tr><td><code>BufferError</code></td><td>O producer atual não implementa uma rotina explícita de retry para fila cheia; acompanhe os logs e o estado do producer se o broker ficar indisponível.</td></tr>
         <tr><td><code>ping_interval=20</code>, <code>ping_timeout=60</code></td><td>Mantém a conexão viva e detecta conexões "mortas". A Binance também encerra toda conexão a cada 24 h, e o laço reconecta sozinho.</td></tr>
         <tr><td>Backoff exponencial</td><td>Espera 1, 2, 4... até 60 s entre tentativas, para não martelar a Binance (risco de bloqueio de IP).</td></tr>
-        <tr><td><code>acks=all</code></td><td>O broker só confirma quando todas as réplicas em sincronia gravaram. É a maior durabilidade.</td></tr>
+        <tr><td><code>acks=all</code></td><td>O broker confirma após as réplicas em sincronia gravarem. Como o ambiente local tem um único broker e fator de réplica 1, isso não fornece alta disponibilidade.</td></tr>
         <tr><td><code>enable.idempotence=True</code></td><td>Evita mensagens duplicadas ou fora de ordem quando o producer faz retry depois de falha de rede.</td></tr>
         <tr><td><code>compression.type=lz4</code></td><td>Comprime os lotes: menos disco e menos rede, com custo baixo de CPU.</td></tr>
         <tr><td><code>linger.ms=50</code>, <code>batch.size</code></td><td>Espera até 50 ms para juntar mensagens no mesmo lote (vazão maior, latência mínima).</td></tr>
@@ -702,7 +710,7 @@ volumes:
 
 <blockquote>
     <p><strong>Limites do M0</strong><br>
-    512 MB de armazenamento, cerca de 100 operações/s, 500 conexões e sem backup. Com BTCUSDT e ETHUSDT, os trades somam dezenas de milhares de documentos por hora, por isso o <strong>índice TTL é obrigatório</strong> (10.4). Se o lag do conector crescer sem parar, reduza os símbolos ou remova o conector de trades e mantenha só o do ticker. Os dados não se perdem: ficam no Kafka durante a retenção.</p>
+    Os limites do Atlas dependem do plano vigente. Trades podem crescer rapidamente; o índice TTL descrito na seção 10.5 é uma opção manual para limitar a retenção, mas não é criado pelo projeto nem pelos arquivos de configuração dos conectores. Se o lag do conector crescer sem parar, reduza os símbolos ou desative o sink de trades. Os dados também ficam no Kafka durante a retenção configurada.</p>
 </blockquote>
 
 <h3>10.2 Arquivo de segredo do conector</h3>
@@ -809,29 +817,14 @@ chmod 644 connectors/secrets/mongo.properties  # se o Connect não conseguir ler
 </blockquote>
 
 <h3>10.4 Script de deploy e comandos da REST API</h3>
-<pre><code>connectors/deploy.sh
-#!/usr/bin/env bash
-set -euo pipefail
-
-CONNECT_URL="${CONNECT_URL:-http://localhost:8083}"
-DIR="$(cd "$(dirname "$0")" &amp;&amp; pwd)"
-
-for file in "$DIR"/mongo-sink-*.json; do
-  name="$(basename "$file" .json)"
-  echo "==&gt; aplicando $name"
-  curl -fsS -X PUT -H "Content-Type: application/json" \
-    --data @"$file" "$CONNECT_URL/connectors/$name/config" | jq '.name'
-done
-
-curl -fsS "$CONNECT_URL/connectors?expand=status" | jq 'map_values(.status.connector.state)'</code></pre>
-<pre><code>chmod +x connectors/deploy.sh
-./connectors/deploy.sh</code></pre>
+<p>O script <code>connectors/deploy.sh</code> verifica dependências, aguarda o Kafka Connect ficar disponível, aplica os JSONs e espera cada conector e task chegar a <code>RUNNING</code>. Em caso de erro ou timeout, encerra com diagnóstico no terminal.</p>
+<pre><code>bash connectors/deploy.sh</code></pre>
 <ul>
     <li><code>set -euo pipefail</code> : <code>-e</code> para no primeiro erro, <code>-u</code> trata variável não definida como erro, <code>pipefail</code> faz um pipe falhar se qualquer comando nele falhar.</li>
     <li><code>${CONNECT_URL:-http://localhost:8083}</code> : usa a variável se existir; senão, o valor padrão.</li>
     <li><code>PUT /connectors/NOME/config</code> : cria o conector se não existir ou atualiza se existir. Pode ser rodado várias vezes. É melhor que <code>POST /connectors</code>, que falha se o conector já existir.</li>
     <li><code>--data @arquivo</code> : envia o conteúdo do arquivo como corpo da requisição.</li>
-    <li><code>jq 'map_values(.status.connector.state)'</code> : resume o status de cada conector (<code>RUNNING</code>, <code>FAILED</code>...).</li>
+    <li>O script usa <code>jq</code> para validar a resposta REST e confirmar o estado <code>RUNNING</code> do conector e de suas tasks.</li>
 </ul>
 
 <pre><code># Plugins instalados (deve aparecer MongoSinkConnector)
@@ -846,7 +839,8 @@ curl -s -X PUT localhost:8083/connectors/mongo-sink-trades/resume
 # Remover
 curl -s -X DELETE localhost:8083/connectors/mongo-sink-trades</code></pre>
 
-<h3>10.5 Índices no Atlas (TTL)</h3>
+<h3>10.5 Índice TTL opcional no Atlas</h3>
+<p>O projeto não cria esse índice automaticamente. Crie-o manualmente apenas se quiser expirar trades no MongoDB; isso não altera a retenção no Kafka nem no ADLS.</p>
 <p>Use o Atlas → <em>Browse Collections</em> → <em>Indexes</em> ou o <code>mongosh</code> via Docker, sem instalar nada:</p>
 <pre><code>docker run --rm -it mongo:8.0 mongosh "mongodb+srv://SEU_CLUSTER.mongodb.net/binance" --username SEU_USUARIO_ADMIN</code></pre>
 <pre><code>// Apaga trades com mais de 12 horas (o processo TTL do Mongo roda a cada ~60 s)
@@ -984,13 +978,13 @@ import logging
 from pyspark.sql import SparkSession
 
 from pipeline.bronze import ensure_bronze_table, start_bronze
-from pipeline.config import load_settings
+from pipeline.config import Settings, adls_writes_enabled, load_settings
 from pipeline.silver import start_silver_ticker, start_silver_trades
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("binance-streaming")
 
-def build_spark(settings) -&gt; SparkSession:
+def build_spark(settings: Settings) -&gt; SparkSession:
     return (
         SparkSession.builder.appName("binance-streaming")
         .config(f"spark.hadoop.fs.azure.account.key.{settings.account}.dfs.core.windows.net", settings.account_key)
@@ -998,25 +992,32 @@ def build_spark(settings) -&gt; SparkSession:
     )
 
 def main() -&gt; None:
+    if not adls_writes_enabled():
+        log.info("Gravações no ADLS desativadas; pipeline não iniciado")
+        return
+
     settings = load_settings()
     spark = build_spark(settings)
     spark.sparkContext.setLogLevel("WARN")
 
-    ensure_bronze_table(spark, settings)
-    queries = [
-        start_bronze(spark, settings),
-        start_silver_trades(spark, settings),
-        start_silver_ticker(spark, settings),
-    ]
-    log.info("streams ativos: %s", [q.name for q in queries])
-    spark.streams.awaitAnyTermination()
+    try:
+        ensure_bronze_table(spark, settings)
+        queries = [
+            start_bronze(spark, settings),
+            start_silver_trades(spark, settings),
+            start_silver_ticker(spark, settings),
+        ]
+        log.info("streams ativos: %s", [query.name for query in queries])
+        spark.streams.awaitAnyTermination()
+    finally:
+        spark.stop()
 
 if __name__ == "__main__":
     main()</code></pre>
 <ul>
     <li><code>spark.hadoop.fs.azure.account.key.CONTA.dfs.core.windows.net</code> : a forma de autenticar o driver ABFS com a account key. O prefixo <code>spark.hadoop.</code> repassa a configuração ao Hadoop.</li>
     <li><code>setLogLevel("WARN")</code> : reduz o ruído dos logs do Spark.</li>
-    <li><code>awaitAnyTermination()</code> : mantém o processo vivo e termina se <strong>qualquer</strong> stream falhar. Aí o <code>restart: unless-stopped</code> do Compose reinicia o container, e os streams retomam do checkpoint.</li>
+    <li><code>awaitAnyTermination()</code> : mantém o processo vivo e termina se <strong>qualquer</strong> stream falhar. O Compose usa <code>restart: "no"</code>, portanto é necessário reiniciar o serviço manualmente; os checkpoints permitem retomar a leitura.</li>
 </ul>
 
 <h3>11.3 Manutenção: OPTIMIZE, VACUUM e retenção</h3>
@@ -1025,12 +1026,16 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from pipeline.app import build_spark
-from pipeline.config import load_settings
+from pipeline.config import adls_writes_enabled, load_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("binance-maintenance")
 
 def main() -&gt; None:
+    if not adls_writes_enabled():
+        log.info("Gravações no ADLS desativadas; manutenção não iniciada")
+        return
+
     settings = load_settings()
     spark = build_spark(settings)
     today = datetime.now(timezone.utc).date()
@@ -1039,13 +1044,16 @@ def main() -&gt; None:
         settings.path("silver", "trades"): settings.silver_retention_days,
         settings.path("silver", "ticker"): settings.silver_retention_days,
     }
-    for path, retention_days in tables.items():
-        cutoff = (today - timedelta(days=retention_days)).isoformat()
-        log.info("manutenção %s (corte dt &lt; %s)", path, cutoff)
-        spark.sql(f"DELETE FROM delta.`{path}` WHERE dt &lt; '{cutoff}'")
-        spark.sql(f"OPTIMIZE delta.`{path}` WHERE dt &gt;= '{(today - timedelta(days=2)).isoformat()}'")
-        spark.sql(f"VACUUM delta.`{path}` RETAIN 168 HOURS")
-    spark.stop()
+    try:
+        for path, retention_days in tables.items():
+            cutoff = (today - timedelta(days=retention_days)).isoformat()
+            recent = (today - timedelta(days=2)).isoformat()
+            log.info("manutenção %s (corte dt &lt; %s)", path, cutoff)
+            spark.sql(f"DELETE FROM delta.`{path}` WHERE dt &lt; '{cutoff}'")
+            spark.sql(f"OPTIMIZE delta.`{path}` WHERE dt &gt;= '{recent}'")
+            spark.sql(f"VACUUM delta.`{path}` RETAIN 168 HOURS")
+    finally:
+        spark.stop()
 
 if __name__ == "__main__":
     main()</code></pre>
@@ -1066,16 +1074,17 @@ if __name__ == "__main__":
 
 <p><strong>Agende a execução diária com o cron do Mint:</strong></p>
 <pre><code>crontab -e
-# adicione a linha (todo dia às 03:30):
-30 3 * * * cd $HOME/projetos/binance-streaming &amp;&amp; docker compose --env-file .env -f infra/docker-compose.yml run --rm spark-maintenance &gt;&gt; maintenance.log 2&gt;&amp;1</code></pre>
+# adicione a linha (todo dia às 03:30; habilita explicitamente as gravações):
+30 3 * * * cd $HOME/projetos/binance-streaming &amp;&amp; docker compose --env-file .env -f infra/docker-compose.yml run --rm -e ADLS_WRITES_ENABLED=true spark-maintenance &gt;&gt; maintenance.log 2&gt;&amp;1</code></pre>
 <ul>
     <li>Os campos do cron são <code>minuto hora dia-do-mês mês dia-da-semana</code>. <code>30 3 * * *</code> significa 03:30 todos os dias.</li>
     <li><code>run --rm</code> : cria um container avulso do serviço (mesmo o do profile <code>manual</code>) e o apaga ao terminar.</li>
+    <li><code>-e ADLS_WRITES_ENABLED=true</code> : sobrepõe a proteção padrão do Compose e permite <code>DELETE</code>, <code>OPTIMIZE</code> e <code>VACUUM</code> no ADLS. Use apenas se essa manutenção for desejada e houver backup/retenção adequados.</li>
     <li><code>&gt;&gt; arquivo 2&gt;&amp;1</code> : anexa a saída e os erros (<em>stderr</em> redirecionado para <em>stdout</em>) em um log.</li>
 </ul>
 
 <h3>11.4 Plano B: Gold no Spark local</h3>
-<p>Se o Databricks não conseguir acessar o ADLS, o <code>build_ohlc_1m</code> da seção 12 é Spark puro e roda local: leia <code>silver/trades</code> com <code>spark.read.format("delta")</code>, aplique a função e grave em <code>gold/ohlc_1m</code> com MERGE (<code>DeltaTable.forPath</code>). Copie <code>databricks/src/gold_job.py</code> para <code>streaming/src/pipeline/</code> e crie um serviço no Compose como o <code>spark-maintenance</code>.</p>
+<p>Esse plano não está implementado. O job atual usa <code>dbutils.secrets</code>, Databricks serverless e MERGE no Unity Catalog; executá-lo localmente exigiria uma adaptação de autenticação, leitura e gravação. Não basta copiar o arquivo para o serviço de manutenção.</p>
 
 <hr>
 
@@ -1113,17 +1122,18 @@ databricks current-user me</code></pre>
         <tr><td><code>read_silver_trades</code></td><td>Usa a biblioteca <strong>deltalake</strong> (delta-rs, em Rust), que fala direto com o ADLS usando a account key, sem depender de config do Spark (bloqueada no Free). <code>partitions=[("dt", "in", ...)]</code> lê só as partições do período (<em>partition pruning</em>) e <code>columns</code> só as colunas necessárias. O resultado vira um DataFrame Spark.</td></tr>
         <tr><td><code>merge_into_uc</code></td><td>Cria a tabela gerenciada no Unity Catalog (o storage é do próprio Databricks) com <strong>Liquid Clustering</strong> (<code>CLUSTER BY</code>), que organiza os dados por símbolo e tempo para filtros rápidos. O <code>MERGE</code> atualiza as janelas existentes e insere as novas, então reexecutar não duplica.</td></tr>
         <tr><td><code>export_to_adls</code></td><td>Devolve a Gold ao <strong>seu</strong> ADLS em Delta, com o mesmo MERGE feito pelo delta-rs. O schema Arrow explícito garante os mesmos tipos (decimal, timestamp UTC) em todas as execuções. Assim a Gold também fica no seu lake, legível por qualquer ferramenta.</td></tr>
-        <tr><td><code>.cache() + count()</code></td><td>Materializa a Gold uma vez e a reutiliza no MERGE e no export, sem recalcular.</td></tr>
+        <tr><td><code>gold.count()</code></td><td>Confere se a agregação produziu candles. O código não chama <code>cache()</code>; as ações seguintes podem recalcular a transformação.</td></tr>
         <tr><td><code>databricks.sdk.runtime.dbutils</code></td><td>Acesso ao <code>dbutils</code> em arquivos <code>.py</code> (fora de notebook). Fica dentro do <code>main</code> para os testes locais não precisarem do Databricks.</td></tr>
     </tbody>
 </table>
 
 <blockquote>
-    <p><strong>Volume</strong><br>
-    <code>to_pandas</code> e <code>toPandas</code> trazem os dados para a memória do driver serverless. Com lookback de 3 h e 2 símbolos são algumas centenas de milhares de linhas, o que é tranquilo. Não aumente o lookback para dias. Para recarregar o histórico, rode várias vezes com janelas menores.</p>
+    <p><strong>Volume de dados</strong><br>
+    O job lê as partições da Silver do período configurado (24 horas por padrão) e converte dados Arrow para pandas antes de criar o DataFrame Spark. Essa etapa usa memória do driver serverless; monitore o volume ao aumentar o lookback ou a quantidade de símbolos.</p>
 </blockquote>
 
-<h3>12.5 Dashboard AI/BI</h3>
+<h3>12.5 Consultas SQL e dashboard manual</h3>
+<p>O repositório contém as consultas abaixo em <code>databricks/dashboards/queries.sql</code>, mas o bundle não cria o dashboard. A criação na interface é opcional.</p>
 <pre><code>databricks/dashboards/queries.sql
 -- 1) Candles das últimas 6 horas (gráfico de linha/candle por símbolo)
 SELECT symbol, window_start, open, high, low, close, vwap, volume
@@ -1154,7 +1164,7 @@ GROUP BY symbol;</code></pre>
 <ol>
     <li>Dashboards → Create dashboard → aba <strong>Data</strong> → <em>Create from SQL</em> → cole cada query como um dataset.</li>
     <li>Na aba <strong>Canvas</strong>, adicione os visuais: <em>Line</em> (<code>window_start</code> × <code>close</code>, cor = <code>symbol</code>), <em>Bar</em> (<code>hora</code> × <code>volume_usdt</code>), <em>Counter</em> (<code>atraso_min</code>).</li>
-    <li>Em <strong>Schedule</strong>, configure a atualização a cada hora. Isso usa o SQL Warehouse 2X-Small do Free.</li>
+    <li>Configure a atualização do dashboard conforme a disponibilidade do workspace; isso não altera o agendamento do job Gold.</li>
     <li>Opcional: <strong>Genie</strong> → aponte para a tabela e pergunte "qual foi o maior VWAP do BTCUSDT hoje?".</li>
 </ol>
 
@@ -1179,9 +1189,16 @@ variables:
     default: binance
   lookback_hours:
     description: Horas reprocessadas a cada execução
-    default: "3"
+    default: "24"
 
 resources:
+  volumes:
+    bundle_storage:
+      name: binance_bundle_${bundle.target}
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      volume_type: MANAGED
+      comment: Snapshots versionados do bundle binance-streaming
   jobs:
     gold_ohlc_1m:
       name: binance-gold-ohlc-1m
@@ -1189,9 +1206,9 @@ resources:
       max_concurrent_runs: 1
       timeout_seconds: 1800
       schedule:
-        quartz_cron_expression: "0 5 * * * ?"
+        quartz_cron_expression: "0 5 12 * * ?"
         timezone_id: America/Sao_Paulo
-        pause_status: UNPAUSED
+        pause_status: PAUSED
       email_notifications:
         on_failure:
           - SEU_EMAIL@exemplo.com
@@ -1201,7 +1218,7 @@ resources:
           max_retries: 1
           min_retry_interval_millis: 120000
           spark_python_task:
-            python_file: ./src/gold_job.py
+            python_file: dbfs:/Volumes/${var.catalog}/${var.schema}/binance_bundle_${bundle.target}/current/src/gold_job.py
             parameters:
               - --catalog
               - ${var.catalog}
@@ -1211,6 +1228,7 @@ resources:
               - ${var.secret_scope}
               - --lookback-hours
               - ${var.lookback_hours}
+              - --enable-adls-writes
       environments:
         - environment_key: default
           spec:
@@ -1240,33 +1258,35 @@ targets:
     <tbody>
         <tr><td><code>bundle.name</code></td><td>Identificador do bundle. Compõe a pasta de deploy no workspace.</td></tr>
         <tr><td><code>variables</code></td><td>Parâmetros reutilizáveis (<code>${var.nome}</code>). Podem ser sobrescritos por target ou com <code>--var="schema=outro"</code>.</td></tr>
+        <tr><td><code>resources.volumes</code></td><td>Cria o Volume gerenciado <code>binance_bundle_dev</code> ou <code>binance_bundle_prod</code> no catálogo e schema configurados.</td></tr>
         <tr><td><code>resources.jobs</code></td><td>Define um <strong>Lakeflow Job</strong>. A chave <code>gold_ohlc_1m</code> é o nome lógico no bundle.</td></tr>
         <tr><td><code>max_concurrent_runs: 1</code></td><td>Se um run atrasar, o próximo não começa em paralelo. Evita MERGE concorrente e respeita o limite de 5 tasks do Free.</td></tr>
         <tr><td><code>timeout_seconds</code></td><td>Cancela o run após 30 min (proteção da cota).</td></tr>
-        <tr><td><code>schedule.quartz_cron_expression: "0 5 * * * ?"</code></td><td>Cron no formato Quartz (<code>seg min hora dia mês dia-semana</code>): todo minuto 5 de cada hora. O <code>?</code> significa "sem valor específico" no dia da semana.</td></tr>
-        <tr><td><code>pause_status</code></td><td><code>UNPAUSED</code> ativa o agendamento. No target <code>dev</code> (<em>development mode</em>), os agendamentos ficam <strong>pausados</strong> automaticamente.</td></tr>
+        <tr><td><code>schedule.quartz_cron_expression: "0 5 12 * * ?"</code></td><td>Cron no formato Quartz (<code>seg min hora dia mês dia-semana</code>): todos os dias às 12:05 no fuso de São Paulo. O schedule está pausado no bundle.</td></tr>
+        <tr><td><code>pause_status: PAUSED</code></td><td>O schedule permanece pausado inclusive em produção. O CD é que inicia a execução Gold após deploy em <code>main</code>.</td></tr>
         <tr><td><code>email_notifications.on_failure</code></td><td>E-mail quando o job falha (alerta gratuito).</td></tr>
         <tr><td><code>max_retries / min_retry_interval_millis</code></td><td>Uma nova tentativa automática após 2 min, para falhas transitórias (rede, ADLS).</td></tr>
-        <tr><td><code>spark_python_task.python_file</code></td><td>Arquivo <code>.py</code> executado, com caminho relativo ao <code>databricks.yml</code>. O deploy o envia ao workspace.</td></tr>
+        <tr><td><code>spark_python_task.python_file</code></td><td>Arquivo <code>current/src/gold_job.py</code> no Volume Unity Catalog. O workflow copia o snapshot versionado para esse caminho antes de iniciar o job.</td></tr>
+        <tr><td><code>--enable-adls-writes</code></td><td>Flag exigida pelo job para ler a Silver e gravar a Gold no ADLS; habilitada explicitamente pelo bundle.</td></tr>
         <tr><td><code>parameters</code></td><td>Argumentos de linha de comando lidos pelo <code>argparse</code>.</td></tr>
         <tr><td><code>environment_key + environments</code></td><td>No serverless, as dependências Python são declaradas no <em>environment</em>, não no cluster. <code>environment_version</code> define a versão base (Python e bibliotecas pré-instaladas). <code>dependencies</code> segue o formato do pip.</td></tr>
         <tr><td><code>targets.dev com mode: development</code></td><td>Prefixa o nome do job com <code>[dev SEU_USUARIO]</code>, pausa os agendamentos e permite deploys rápidos de teste.</td></tr>
-        <tr><td><code>targets.prod com mode: production</code></td><td>Nome limpo, agendamento ativo e validações extras. O <code>root_path</code> fixa uma única pasta de deploy.</td></tr>
+        <tr><td><code>targets.prod com mode: production</code></td><td>Usa o target de produção. O <code>root_path</code> fixa uma pasta de deploy; o schedule continua pausado.</td></tr>
     </tbody>
 </table>
 
 <pre><code>cd databricks
-databricks bundle validate
-databricks bundle deploy -t dev             # valida YAML, variáveis e permissões
-databricks bundle run gold_ohlc_1m -t dev   # envia código + cria/atualiza o job (dev)
-databricks bundle summary -t dev            # executa agora e acompanha o log
-databricks bundle deploy -t prod            # mostra recursos e links
-databricks bundle destroy -t dev            # (normalmente via CD) publica em prod</code></pre>
+databricks bundle validate -t dev
+databricks bundle deploy -t dev
+databricks bundle run -t dev gold_ohlc_1m
+databricks bundle summary -t dev
+databricks bundle deploy -t prod</code></pre>
+<p>O comando local <code>bundle run</code> executa o código que já estiver em <code>current/src/gold_job.py</code> no Volume; ele não copia os arquivos locais para esse caminho. O workflow de CD faz essa cópia e, em <code>main</code>, dispara Gold automaticamente.</p>
 <ul>
     <li><code>validate</code> : checa sem alterar nada. Rode sempre antes do deploy.</li>
     <li><code>deploy -t dev</code> : sincroniza os arquivos com o workspace e aplica as mudanças do job (via Terraform interno). Ele é declarativo: o que sai do YAML sai do workspace.</li>
-    <li><code>run</code> : dispara o job e mostra o progresso no terminal, com o link para a execução.</li>
-    <li><code>destroy</code> : apaga o job e os arquivos do target (pede confirmação).</li>
+    <li><code>run</code> : dispara o job e mostra o progresso no terminal, com o link para a execução. O deploy deve ocorrer antes da execução.</li>
+    <li><code>summary</code> : mostra os recursos implantados; não executa o job.</li>
 </ul>
 
 <hr>
@@ -1336,10 +1356,7 @@ def spark():
 name: cd
 on:
   push:
-    branches: [develop, main]
-    paths:
-      - "databricks/**"
-      - ".github/workflows/cd.yml"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -1352,7 +1369,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment: ${{ github.ref_name == 'main' &amp;&amp; 'prod' || 'dev' }}
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
@@ -1364,10 +1381,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: databricks/setup-cli@v0.260.0
+        with:
+          version: 0.260.1
       - name: Validar bundle
         run: databricks bundle validate -t "$TARGET"
       - name: Deploy
-        run: databricks bundle deploy -t "$TARGET"</code></pre>
+        run: databricks bundle deploy -t "$TARGET"
+      - name: Salvar snapshot do bundle no Volume
+        env:
+          BUNDLE_CATALOG: workspace
+          BUNDLE_SCHEMA: binance_gold
+        run: |
+          volume_path="dbfs:/Volumes/${BUNDLE_CATALOG}/${BUNDLE_SCHEMA}/binance_bundle_${TARGET}"
+          snapshot_path="${volume_path}/${GITHUB_SHA}"
+          current_path="${volume_path}/current"
+          databricks fs mkdir "$snapshot_path"
+          databricks fs mkdir "$current_path"
+          databricks fs cp databricks.yml "$snapshot_path/databricks.yml" --overwrite
+          databricks fs cp src "$snapshot_path/src" --recursive --overwrite
+          databricks fs cp dashboards "$snapshot_path/dashboards" --recursive --overwrite
+          databricks fs cp "$snapshot_path/src" "$current_path/src" --recursive --overwrite
+      - name: Executar Gold com gravações no ADLS
+        if: github.ref == 'refs/heads/main'
+        run: databricks bundle run -t "$TARGET" gold_ohlc_1m</code></pre>
 
 <table>
     <thead>
@@ -1377,19 +1413,19 @@ jobs:
         </tr>
     </thead>
     <tbody>
-        <tr><td><code>on.pull_request / on.push</code></td><td>O CI roda em todo PR para <code>develop / main</code> e após cada merge.</td></tr>
+        <tr><td><code>on.push: branches: [main]</code></td><td>O CD é iniciado após push ou merge em <code>main</code>. A validação de PR e os testes ficam no workflow de CI separado.</td></tr>
         <tr><td><code>permissions: contents: read</code></td><td>O token automático do workflow só pode ler o repositório (menor privilégio).</td></tr>
         <tr><td><code>concurrency</code></td><td>Cancela um CI anterior da mesma branch quando chega um push novo. No CD, <code>cancel-in-progress: false</code> para nunca interromper um deploy no meio.</td></tr>
         <tr><td><code>actions/checkout@v4</code></td><td>Baixa o código do repositório no runner.</td></tr>
-        <tr><td><code>setup-python com cache: pip</code></td><td>Instala o Python e reaproveita o cache de pacotes entre execuções.</td></tr>
-        <tr><td><code>setup-java (Temurin 17)</code></td><td>O PySpark precisa de uma JVM para rodar os testes.</td></tr>
-        <tr><td><code>--cov-report=xml</code></td><td>Gera o <code>coverage.xml</code> (útil se você integrar com o SonarCloud, gratuito para repo público).</td></tr>
-        <tr><td><code>paths: no CD</code></td><td>Só faz deploy quando algo em <code>databricks/</code> muda.</td></tr>
+        <tr><td>CI separado</td><td>O workflow de CI instala Python 3.12 e Java 17, executa <code>ruff check .</code>, <code>pytest</code> e valida os scripts e JSON dos conectores.</td></tr>
+        <tr><td><code>timeout-minutes: 45</code></td><td>Limite do job de CD, incluindo deploy e execução Gold.</td></tr>
+        <tr><td>Snapshot no Volume</td><td>Guarda bundle, código e consultas sob o SHA do commit e atualiza o diretório <code>current</code>, consumido pelo Job.</td></tr>
+        <tr><td><code>Executar Gold</code></td><td>Executa o Job apenas quando a referência é <code>main</code>. A execução recebe <code>--enable-adls-writes</code> pelo bundle.</td></tr>
         <tr><td><code>workflow_dispatch</code></td><td>Permite rodar o deploy manualmente pela aba <em>Actions</em>.</td></tr>
         <tr><td><code>environment</code></td><td>Usa os <em>Environments</em> do GitHub (<code>dev / prod</code>). Você pode exigir aprovação manual para <code>prod</code> em <em>Settings</em> → <em>Environments</em> (gratuito em repo público).</td></tr>
         <tr><td><code>github.ref_name == 'main' &amp;&amp; 'prod' || 'dev'</code></td><td>Ternário das expressões do Actions: branch <code>main</code> vai para o target <code>prod</code>, qualquer outra para o <code>dev</code>.</td></tr>
         <tr><td><code>DATABRICKS_HOST / DATABRICKS_TOKEN</code></td><td>Variáveis lidas automaticamente pela Databricks CLI. Vêm de <strong>GitHub Secrets</strong>, criptografados e mascarados nos logs.</td></tr>
-        <tr><td><code>databricks/setup-cli@v0.260.0</code></td><td>Action oficial que instala a CLI numa versão fixa. Para atualizar, confira as tags em <code>github.com/databricks/setup-cli/releases</code>.</td></tr>
+        <tr><td><code>databricks/setup-cli@v0.260.0</code></td><td>Action oficial; instala a CLI na versão <code>0.260.1</code> definida no parâmetro <code>version</code>.</td></tr>
     </tbody>
 </table>
 
@@ -1481,9 +1517,9 @@ datasources:
     </thead>
     <tbody>
         <tr><td>Tópicos, mensagens, DLQ (com os headers de erro), conectores</td><td>Kafka UI: <code>http://localhost:8080</code></td></tr>
-        <tr><td>Throughput e lag (gráficos)</td><td>Grafana: <code>http://localhost:3000</code> (admin / senha do <code>.env</code>) → <em>Dashboards</em> → <em>New</em> → <em>Import</em> → ID <strong>7589</strong> ("Kafka Exporter Overview") → datasource Prometheus</td></tr>
+        <tr><td>Throughput e lag (gráficos)</td><td>Grafana: <code>http://localhost:3000</code> (admin / senha do <code>.env</code>) → <em>Dashboards</em> → pasta <strong>Binance Streaming</strong>. O dashboard é provisionado por <code>monitoring/grafana/provisioning/dashboards/binance-streaming.json</code>; não é necessário importar um dashboard externo.</td></tr>
         <tr><td>Alertas ativos</td><td>Prometheus: <code>http://localhost:9090/alerts</code></td></tr>
-        <tr><td>Micro-batches do Spark (linhas/s, duração, atraso)</td><td>Spark UI: <code>http://localhost:4040</code> → aba <strong>Structured Streaming</strong></td></tr>
+        <tr><td>Micro-batches do Spark (linhas/s, duração, atraso)</td><td>Spark UI: <code>http://localhost:4040</code> → aba <strong>Structured Streaming</strong>, somente enquanto um processo Spark estiver ativo. O Compose encerra o pipeline local quando as gravações estão desativadas.</td></tr>
         <tr><td>Execuções da Gold</td><td>Databricks → <strong>Jobs &amp; Pipelines</strong> → <code>binance-gold-ohlc-1m</code> (histórico, duração e logs)</td></tr>
         <tr><td>Frescor da Gold</td><td>Query 4 do dashboard (<code>atraso_min</code>)</td></tr>
         <tr><td>MongoDB</td><td>Atlas → cluster → <strong>Metrics</strong> (ops/s, conexões, storage)</td></tr>
@@ -1500,13 +1536,13 @@ datasources:
 
 <h2>18. Passo a passo de execução</h2>
 <ol>
-    <li><strong>Configurar:</strong> preencha o <code>.env</code> e o <code>connectors/secrets/mongo.properties</code>, e gere o <code>KAFKA_CLUSTER_ID</code>.</li>
+    <li><strong>Configurar:</strong> preencha o <code>.env</code>, gere o <code>KAFKA_CLUSTER_ID</code> e crie <code>connectors/secrets/mongo.properties</code> a partir do template de exemplo. Substitua o placeholder localmente; o arquivo real é ignorado pelo Git.</li>
     <li><strong>Subir a stack</strong></li>
 </ol>
 <pre><code>cd ~/projetos/binance-streaming
 make pipeline # Kafka/Connect/observabilidade, conectores, Spark Streaming e producer
 make ps       # estado dos serviços; kafka-init deve estar "exited (0)"</code></pre>
-<p>O comando espera o Kafka Connect, aplica os conectores Mongo de forma idempotente, inicia Spark e só então inicia o producer. O Spark retoma do checkpoint; mantenha o Docker e a máquina ligados para continuar ingerindo dados.</p>
+<p>O comando espera o Kafka Connect, aplica os conectores Mongo e inicia os serviços locais. O Compose mantém <code>ADLS_WRITES_ENABLED=false</code>, então o processo Spark termina intencionalmente sem gravar Bronze/Silver no ADLS; Kafka e producer continuam independentes. Para retomar gravações Spark, habilite-as de forma explícita e consciente do custo. O Compose não reinicia containers automaticamente; use o Makefile para iniciá-los novamente.</p>
 
 <ol start="3">
     <li><strong>Validar os tópicos e o producer</strong></li>
@@ -1526,35 +1562,35 @@ docker logs -f producer</code></pre>
 curl -s localhost:8083/connectors/mongo-sink-trades/status | jq '.connector.state, .tasks[].state'</code></pre>
 
 <ol start="5">
-    <li><strong>Conferir no Atlas:</strong> <em>Browse Collections</em> → <code>binance.ticker</code> (1 doc por símbolo, atualizando) e <code>binance.trades</code>. Crie o índice TTL (seção 10.5).</li>
-    <li><strong>Acompanhar o Spark</strong></li>
+    <li><strong>Conferir no Atlas:</strong> <em>Browse Collections</em> → <code>binance.ticker</code> (um documento atualizado por símbolo) e <code>binance.trades</code>. O índice TTL da seção 10.5 é opcional e deve ser criado manualmente, se desejado.</li>
+    <li><strong>Verificar o estado seguro do Spark</strong></li>
 </ol>
-<pre><code>docker logs -f spark-streaming   # 1ª vez baixa os JARs (alguns minutos)
-xdg-open http://localhost:4040   # aba Structured Streaming</code></pre>
-<ul>
-    <li><code>xdg-open</code> abre a URL no navegador padrão do Mint.</li>
-</ul>
+<pre><code>docker logs spark-streaming</code></pre>
+<p>Com a configuração padrão, o log informa que as gravações no ADLS estão desativadas e o processo termina. A Spark UI em <code>http://localhost:4040</code> só fica disponível se o pipeline Spark for iniciado com gravações explicitamente habilitadas.</p>
 
 <ol start="7">
-    <li><strong>Conferir o ADLS</strong> (depois de 2 ou 3 triggers)</li>
+    <li><strong>Conferir os arquivos existentes no ADLS</strong> (a gravação local pelo Compose fica desativada por padrão)</li>
 </ol>
 <pre><code>az storage fs file list -f SEU_CONTAINER --path silver/trades --account-name SUA_STORAGE_ACCOUNT \
   --account-key "$ADLS_ACCOUNT_KEY" --recursive false -o table</code></pre>
 <p>Devem aparecer <code>_delta_log/</code> e as pastas <code>dt=AAAA-MM-DD/</code>.</p>
 
 <ol start="8">
-    <li><strong>Rodar os testes:</strong> <code>.venv/bin/pytest</code>.</li>
-    <li><strong>Publicar o job no Databricks</strong> (uma vez e após mudanças em <code>databricks/</code>)</li>
+    <li><strong>Rodar os testes:</strong> crie um ambiente virtual e instale as dependências de desenvolvimento antes de executar pytest.</li>
 </ol>
-<pre><code>git push origin develop # o CD faz validate e deploy do bundle
-cd databricks &amp;&amp; databricks bundle run gold_ohlc_1m -t dev # execução manual imediata</code></pre>
-<p>No Secret Scope <code>binance</code>, configure as chaves <code>ADLS_ACCOUNT_NAME</code>, <code>ADLS_ACCOUNT_KEY</code> e <code>ADLS_CONTAINER</code>. A Gold roda diariamente às 12:05 (America/Sao_Paulo) e reprocessa as últimas 24 horas.</p>
+<pre><code>python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+pytest</code></pre>
+<ol start="9">
+    <li><strong>Publicar e executar Gold:</strong> configure <code>DATABRICKS_HOST</code> e <code>DATABRICKS_TOKEN</code> nos GitHub Secrets e as chaves <code>ADLS_ACCOUNT_NAME</code>, <code>ADLS_ACCOUNT_KEY</code> e <code>ADLS_CONTAINER</code> no Secret Scope <code>binance</code>. O CD é disparado por push/merge em <code>main</code>, publica o snapshot no Volume e executa Gold com gravações habilitadas; o job reprocessa as últimas 24 horas.</li>
+</ol>
 
 <ol start="10">
     <li><strong>Validar a Gold no SQL Editor:</strong> <code>SELECT * FROM workspace.binance_gold.ohlc_1m ORDER BY window_start DESC LIMIT 20;</code>. Depois, confira <code>gold/ohlc_1m</code> no ADLS.</li>
     <li><strong>Dashboard:</strong> crie o dashboard com as queries da seção 12.5.</li>
-    <li><strong>Git + CI/CD:</strong> suba o repositório, configure os secrets, abra um PR para <code>develop</code> (o CI roda) e faça o merge (o CD faz o deploy no dev). Depois, PR de <code>develop</code> para <code>main</code> (deploy no prod, com o agendamento ativo).</li>
-    <li><strong>Agendar a manutenção</strong> no cron (seção 11.3).</li>
+    <li><strong>Git + CI/CD:</strong> CI roda em PRs e pushes para <code>develop</code> e <code>main</code>. O CD roda em push para <code>main</code> (ou manualmente via <code>workflow_dispatch</code>); não há deploy automático do CD em <code>develop</code>.</li>
+    <li><strong>Manutenção local:</strong> cron não é configurado automaticamente. Se desejar, siga a seção 11.3 e mantenha explícita a habilitação de gravações.</li>
 </ol>
 
 <h3>Comandos do dia a dia</h3>
