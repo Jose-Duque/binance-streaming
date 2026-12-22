@@ -9,6 +9,13 @@ análise histórica em camadas Bronze, Silver e Gold no ADLS/Databricks.
 O diagrama Mermaid abaixo resume os dois caminhos de dados e a observabilidade.
 A fonte Mermaid também está em [docs/diagrams/arquitetura.md](docs/diagrams/arquitetura.md).
 
+Vídeo da arquitetura:
+
+<video controls width="100%">
+  <source src="docs/assets/arquitetura-binance-linkedin.webm" type="video/webm">
+  Seu navegador não suporta vídeo WebM. [Abrir o arquivo](docs/assets/arquitetura-binance-linkedin.webm).
+</video>
+
 ```mermaid
 flowchart LR
     Binance["Binance WebSocket<br/>trades e ticker"] --> Producer["producer/app.py"]
@@ -44,6 +51,19 @@ flowchart LR
    em `workspace.binance_gold.ohlc_1m` e em `gold/ohlc_1m` no ADLS.
 5. As consultas de `databricks/dashboards/queries.sql` usam a tabela Gold. O
    dashboard provisionado do Grafana exibe métricas do Kafka/exporter.
+
+### Por que MongoDB?
+
+O MongoDB foi incluído como uma camada operacional separada do data lake,
+preparando o projeto para uma futura API externa ou outra aplicação que precise
+consultar eventos recentes sem ler arquivos Delta no ADLS. O sink de ticker faz
+upsert por `symbol`, mantendo o estado mais recente de cada ativo; o sink de
+trades usa `symbol` e `trade_id` como identidade do documento. Os dois escrevem
+no banco `binance`, nas coleções `ticker` e `trades`, respectivamente.
+
+Essa futura API/integração ainda não está implementada no repositório. Hoje, o
+Kafka Connect persiste os dados no MongoDB, mas o Job Gold não os consulta: sua
+fonte analítica é `silver/trades` no ADLS.
 
 O Job Gold reprocessa, por padrão, as últimas 24 horas. Seu agendamento Databricks
 continua pausado: a execução é iniciada pelo GitHub Actions após o push/merge para
@@ -240,6 +260,17 @@ regras em `monitoring/prometheus/rules.yml` alertam sobre ausência de trades,
 lag do Mongo sink e novas mensagens na DLQ. O dashboard Grafana inclui brokers,
 lag, offsets, partições e mensagens na DLQ. O producer e os serviços Kafka/Spark
 precisam estar ativos para haver tráfego para observar.
+
+Fluxo de coleta e visualização das métricas:
+
+```mermaid
+flowchart LR
+    Kafka["Kafka<br/>tópicos e consumer groups"] --> Exporter["kafka-exporter<br/>:9308"]
+    Exporter --> Prometheus["Prometheus<br/>:9090"]
+    Prometheus --> Grafana["Grafana<br/>:3000"]
+    Prometheus --> Rules["rules.yml<br/>sem trades, lag e DLQ"]
+    Grafana --> Dashboard["Dashboard Binance Streaming"]
+```
 
 O Spark local recebe `ADLS_WRITES_ENABLED=false` pelo Compose; iniciar a stack
 local não habilita gravações no ADLS. A execução Gold no Databricks é diferente:
