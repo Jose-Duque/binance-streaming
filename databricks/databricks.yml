@@ -52,6 +52,7 @@ resources:
               - ${var.secret_scope}
               - --lookback-hours
               - ${var.lookback_hours}
+              - --enable-adls-writes
       environments:
         - environment_key: default
           spec:

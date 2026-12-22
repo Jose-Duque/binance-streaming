@@ -14,7 +14,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
@@ -46,3 +46,6 @@ jobs:
           databricks fs cp src "$snapshot_path/src" --recursive --overwrite
           databricks fs cp dashboards "$snapshot_path/dashboards" --recursive --overwrite
           databricks fs cp "$snapshot_path/src" "$current_path/src" --recursive --overwrite
+      - name: Executar Gold com gravações no ADLS
+        if: github.ref == 'refs/heads/main'
+        run: databricks bundle run -t "$TARGET" gold_ohlc_1m
